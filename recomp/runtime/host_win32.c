@@ -550,6 +550,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_CLOSE: quit = 1; return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if (wp == VK_F4 && (lp & (1 << 29))) break;                      /* Alt+F4: DefWindowProc turns it into WM_CLOSE */
         if (wp == VK_RETURN && (lp & (1 << 29))) { toggle_fullscreen(); return 0; }
         if (wp == VK_F11) { toggle_fullscreen(); return 0; }
         if (wp == VK_F1) { menu_open = !menu_open; if (!menu_open) pad_block = 1; return 0; }
