@@ -70,6 +70,14 @@ uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, co
 /* a polygon packet of the world made a native one in place (hw_loose_add): p = its corners in camera space, NULL = the ones the GTE
    gave them. nearer: as hw_loose_add. 0 = left alone (a corner is not known) */
 int gpu_loose_poly(uint32_t pkt, const double (*p)[3], float nearer);
+/* the native draw list (drawlist.h): 0 = not in use, link the packet as the game does */
+int dl_on(void);
+uint32_t dl_token(void);
+int dl_put(int key, uint32_t word, uint32_t token);
+int dl_link(int key, uint32_t first, uint32_t last);
+int dl_top(int end);
+void dl_clear(void);
+uint32_t dl_merge(uint32_t list);
 int gpu_pic_put(uint32_t pkt);                          /* a linked 2D packet made a native piece (gpu.c); 0 = left alone */
 void gpu_pic_chain(uint32_t first, uint32_t last);      /* the same for every packet of a chain */
 /* its see-through faces (hw_glass_add); e1: bits 0-1 the semi mode its last face leaves behind, 4 = that face set dithering too */

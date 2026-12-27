@@ -79,6 +79,8 @@ HOOKS = {
     0x8003414c: "blob shadow under a character (native renderer: its corners in camera space)",
     0x80021f78: "link a packet into the ordering table (a0 key, a1 packet; native renderer: loose polygons)",
     0x8002214c: "link a packet into the ordering table by depth (a0 depth, a1 packet; native renderer: loose polygons)",
+    0x80021e7c: "empty the ordering table (native renderer: the draw list too)",
+    0x80021ed0: "chain the ordering table in front of a list (a0; native renderer: the draw list)",
     0x80022010: "link a chain of packets into the ordering table (a0 key, a1 first, a2 last; native renderer: text, wallpaper)",
     0x8001cf2c: "put a fade over the whole picture in a list (a0 list; native renderer)",
     0x8008a954: "pickup sprites (batteries, tickets, Reptar bars): DCLS_OBJ with native rooms only",

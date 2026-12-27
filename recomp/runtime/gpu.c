@@ -3859,6 +3859,7 @@ static void exec_poly(uint32_t *f) {
 }
 
 #include "gpu_pic.h"   /* native 2D: text, HUD, menus, fades */
+#include "drawlist.h"  /* the native draw list */
 
 static void exec_rect(uint32_t *f) {
     int op = f[0] >> 24;
@@ -4125,6 +4126,7 @@ void gpu_gp0(uint32_t v) {
         }
         if (op == 0x00 || op == 0x01 || (op >= 0x03 && op < 0x20) || op >= 0xE0) {
             if (op == 0x1F) g.irq = 1;
+            if ((v & 0xFFFF0000u) == DL_WORD) dl_run(v);
             if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
             if ((v & 0xFFFF0000u) == ROOM_WORD) room_mark(v);
             if ((v & 0xFFFF0000u) == LOOSE_WORD) loose_mark(v);
@@ -4314,6 +4316,7 @@ void gpu_state(StateIO *s) {
     ST(s, g.polyline); ST(s, g.gpuread);
     ST_N(s, "vram", vram, sizeof vram);
     if (!st_loading(s)) return;
+    dl_reset();
     /* the hi-res picture is not saved: start it again as a copy of the restored native VRAM */
     late_mark = -1;
     memset(nl_map, 0, sizeof nl_map);

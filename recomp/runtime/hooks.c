@@ -4343,6 +4343,10 @@ static int nroom_build(int id, uint32_t sec, uint32_t tex) {
 }
 static const uint16_t *rp_ix; static int rp_n, rp_sub, rp_e1;   /* room_packet: the see-through faces of an object instead (obj_glass) */
 static void room_packet_at(int key, int id, const float m[12], int two, const int rd[4]) {   /* linked in as the game links a face (80011534, 800104b4) */
+    if (dl_on() && cpu.r[5] == 0x800CE238u) {
+        const uint32_t tk = dl_token();
+        if (dl_put(key, rp_n + rp_sub ? gpu_glass_put(id, m, two, tk, rd, rp_ix, rp_n, rp_sub, rp_e1) : gpu_room_put(id, m, two, tk, rd), tk)) return;
+    }
     const uint32_t par = cpu.r[6], ot = cpu.r[5] + (uint32_t)key * 8u, used = cpu.r[7] + ((uint32_t)key >> 5) * 4u;
     uint32_t k = mem_r32(par);
     if ((int32_t)(k + 8) >= (int32_t)mem_r32(par + 8)) k = mem_r32(par + 4);
@@ -4937,10 +4941,22 @@ static void loose_link(void) {
     if (lg && !done && present_count % 100 == 0) rt_logf("f%u loose: left alone: code %02x, ra %08x, class %d, packet %06x\n", present_count, op, cpu.r[31], gte_dcls, p & 0xffffffu);
 }
 static void pic_link(void) { if (gte_dcls == DCLS_NONE && !loose_shadow) gpu_pic_put(cpu.r[5]); }   /* lines and dots */
-int rt_hook_80021f78(void) { loose_link(); pic_link(); return 0; }
-int rt_hook_8002214c(void) { loose_link(); pic_link(); return 0; }
+static int list_key(int32_t k) { return k < 0 ? 0 : k > 2047 ? 2047 : k; }
+static int list_link(int key, uint32_t first, uint32_t last) {   /* into the native draw list instead (drawlist.h); 1 = done */
+    if (!dl_link(key, first, last)) return 0;
+    cpu.cycles += 4;   /* as long as the game's own takes */
+    return 1;
+}
+int rt_hook_80021f78(void) { loose_link(); pic_link(); return list_link(list_key((int32_t)cpu.r[4]), cpu.r[5], cpu.r[5]); }
+int rt_hook_8002214c(void) { loose_link(); pic_link(); return list_link((int32_t)cpu.r[4] >> 3, cpu.r[5], cpu.r[5]); }
+int rt_hook_80021e7c(void) { dl_clear(); return 0; }
+int rt_hook_80021ed0(void) {
+    const uint32_t l = dl_merge(cpu.r[4]);
+    if (l) cpu.r[2] = l;
+    return l != 0;
+}
 /* a chain of packets (a1 first, a2 last): the text of a screen, the wallpaper of the menus */
-int rt_hook_80022010(void) { if (gte_dcls == DCLS_NONE) gpu_pic_chain(cpu.r[5], cpu.r[6]); return 0; }
+int rt_hook_80022010(void) { if (gte_dcls == DCLS_NONE) gpu_pic_chain(cpu.r[5], cpu.r[6]); return list_link(list_key((int32_t)cpu.r[4]), cpu.r[5], cpu.r[6]); }
 /* the fade: a quad over the whole picture, put in the list a0 points at by the routine itself */
 void f_8001cf2c(void);
 int rt_hook_8001cf2c(void) {
@@ -5212,9 +5228,11 @@ static void vm_top_draw(void (*fn)(void)) {
     if (!on) { gte_near_sort = 1; fn(); gte_near_sort = 0; return; }
     for (uint32_t i = 0; i < OT_N * 2; i++) { tab[i] = mem_r32(OT_TAB + 4u * i); mem_w32(OT_TAB + 4u * i, 0); }
     for (uint32_t i = 0; i < OT_N / 32; i++) { bits[i] = mem_r32(OT_BITS + 4u * i); mem_w32(OT_BITS + 4u * i, 0); }
+    const int dl = dl_top(0);   /* the native list the same way */
     ov_group = serial = serial % 255 + 1;
     fn();
     ov_group = 0;
+    if (dl) dl_top(1);
     uint32_t first = 0, last = 0;
     for (uint32_t i = OT_N; i-- > 0; ) {
         const uint32_t h = mem_r32(OT_TAB + 8u * i), t = mem_r32(OT_TAB + 8u * i + 4u);
