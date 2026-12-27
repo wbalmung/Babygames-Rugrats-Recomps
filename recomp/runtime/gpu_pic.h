@@ -20,6 +20,7 @@ int gpu_pic_put(uint32_t pkt) {
     if (!gpu_pic_on()) return 0;
     uint32_t n = mem_r32(pkt) >> 24, a = pkt + 4;
     if (n > 1 && mem_r32(a) >> 24 == 0xE1) { a += 4; n--; }
+    if (n > 1 && mem_r32(a) >> 24 == 0x05) { a += 4; n--; }   /* the fade: two packets made one, the header of the second is still there (no command) */
     const uint32_t c = mem_r32(a), op = c >> 24;
     if (n && (c & 0xFFFF0000u) == PIC_WORD && (c & 0xFFFFu) < PIC_SLOTS && pic_q[c & 0xFFFFu].addr == (a & 0x7FFFFC)) {   /* linked again, not built anew */
         const Pic q = pic_q[c & 0xFFFFu];

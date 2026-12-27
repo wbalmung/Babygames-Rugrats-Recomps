@@ -554,6 +554,12 @@ int subpx_tag_get(uint32_t addr, uint32_t val, int *fx, int *fy) {
     *fx = subpx_at[h].fx; *fy = subpx_at[h].fy;
     return 1;
 }
+int subpx_point(uint32_t addr, uint32_t val, double p[3]) {   /* the camera-space point of a screen position the GTE stored there */
+    int fx, fy;
+    if (subpx_tag_get(addr, val, &fx, &fy) < 0 || !tp_out.ok || tag_mid) return 0;
+    for (int j = 0; j < 3; j++) p[j] = tp_out.p[j];
+    return 1;
+}
 /* up to 4 slots per point: a point still in use (this frame or the last) is never overwritten by another point that
    happens to hash to the same slot (that dropped ~1-2% of corners, e.g. a split wall's centre -> no depth there) */
 #define SUBPX_PROBE 4
@@ -2021,6 +2027,8 @@ static void loose_mark(uint32_t w) {
                  loose_q[k].semi && st.semi == 2, loose_q[k].nearer, st.dx1, st.dy1, st.dx2, st.dy2);
     if (loose_q[k].tex) hw_tex_read(g.tpx, g.tpy, g.tdepth, loose_q[k].cx, loose_q[k].cy);
 }
+void gpu_blit(int x, int y, int w, int h) { hw_area(x, y, w, h, HWF_BLIT, 0); }
+int hw_native_on(void) { return hw_s && opt.native_rooms; }
 static void room_mark(uint32_t w) {
     const unsigned k = w & 0xFFFFu;
     if (!hw_s || k >= ROOM_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;
@@ -2213,6 +2221,7 @@ static void nl_refresh(int x0, int y0, int x1, int y1) {
                 memcpy(&vram[y * 1024 + tx * 16], &tmp[y * 1024 + tx * 16], 32);
             nl_map[ty][tx] = 0;
         }
+    hw_touch(bx0, by0, bx1, by1);
     hw_mark(by0, by1); /* the GPU's copy of native VRAM (texture source) needs these rows again */
 }
 /* everything native VRAM is missing (save states, renderer/scale changes) */
@@ -4021,10 +4030,14 @@ static void exec(uint32_t *f, int n) {
     }
 }
 
+static int xfer_new;   /* this upload changed a pixel: the eye pictures (80075304) are sent again every frame, blink or not */
 static void xfer_pixel_in(uint16_t p) {
     int x = (g.xx + g.xcx) & 1023, y = (g.xy + g.xcy) & 511;
     uint16_t *d = &vram[y * 1024 + x];
+    const uint16_t was = *d;
     if (!(g.mask_check && (*d & 0x8000))) *d = p | (g.mask_set ? 0x8000 : 0);
+    if (!g.xcx && !g.xcy) xfer_new = 0;
+    xfer_new |= was != *d;
     if (hr.buf) {
         int s = hr.s;
         for (int j = 0; j < s; j++)
@@ -4041,7 +4054,8 @@ static void xfer_pixel_in(uint16_t p) {
             { void tex_upload(int, int, int, int); tex_upload(g.xx, g.xy, g.xw, g.xh); }   /* texpack.c */
             if (hw_s) { /* the uploaded native pixels go to the hi-res target as s x s blocks */
                 hw_mark(g.xy, g.xy + g.xh - 1);
-                hw_area(g.xx, g.xy, g.xw, g.xh, HWF_BLIT, 0);
+                if (xfer_new) hw_touch(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1);
+                hw_blit_later(g.xx, g.xy, g.xw, g.xh);
             }
         }
     }
@@ -4069,7 +4083,7 @@ void gpu_vram_patch(int x, int y, int w, int h, const uint16_t *px) {
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) gpu_px_put(x + i, y + j, px[j * w + i]);
     { void tex_upload(int, int, int, int); tex_upload(x, y, w, h); }
-    if (hw_s) { hw_mark(y, y + h - 1); hw_area(x, y, w, h, HWF_BLIT, 0); }
+    if (hw_s) { hw_mark(y, y + h - 1); hw_touch(x, y, x + w - 1, y + h - 1); hw_blit_later(x, y, w, h); }
 }
 
 static uint16_t xfer_pixel_out(void) {
@@ -4292,6 +4306,7 @@ void gpu_state(StateIO *s) {
     if (hw_s) {
         hw_flush();
         hw_mark(0, 511);
+        hw_touch(-1, 0, 0, 0);   /* all of it */
         hw_area(0, 0, 1024, 512, HWF_BLIT, 0);
         hw_flush();
     } else if (hr.buf) {

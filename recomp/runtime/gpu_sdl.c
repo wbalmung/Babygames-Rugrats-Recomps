@@ -983,6 +983,8 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
 /* models kept on the GPU (gpu_d3d11.h). Drawn as an OID_DECOR run: sorted by the depth buffer, which it also writes */
 int hw_room_on(void) { return 0; }   /* native rooms: D3D11 only */
 void hw_native_new(void) { }
+void hw_blit_later(int x, int y, int w, int h) { gpu_blit(x, y, w, h); }
+void hw_touch(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomVert *v, int n, int solid, int sub, float nearer, int cx0, int cy0, int cx1, int cy1) {
     (void)m; (void)flags; (void)tpw; (void)v; (void)n; (void)solid; (void)sub; (void)nearer; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
 }

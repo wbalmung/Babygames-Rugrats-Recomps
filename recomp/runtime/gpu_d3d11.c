@@ -65,7 +65,7 @@ static const char hw_src[] =
     "  o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
     "struct RI { float3 p : POS; float3 c : COLOR0; float2 t : TEXCOORD0; uint4 a : ATTR0; float4 pl : PLANE0; };\n"
     "#ifdef NR\n"
-    "Buffer<uint2> mb : register(t6);\n"   /* texture packs: rep, rrect of each texture block (mat_tag), its number in the top half of a.z */
+    "Buffer<uint4> mb : register(t6);\n"   /* texture packs: rep, rrect of each texture block (mat_tag), its number in the top half of a.z */
     "#endif\n"
     "P vs_room(RI i) { float4 v = float4(i.p, 1); P o;\n"
     "  float w = dot(mw, v), x = dot(mx, v) + HP * w, y = dot(my, v) + HP * w;\n"
@@ -73,7 +73,8 @@ static const char hw_src[] =
     "  if (any(i.pl != 0) && dot(i.pl, me) >= 0) o.p = float4(0, 0, -1, 1);\n"   /* me: the eye in the model's space, times the matrix' determinant */
     "  o.c = i.c; o.tw = float3(i.t, 1); o.a = uint4(i.a.x, i.a.y | mf.y, (i.a.z & 0xFFFFu) | mf.x, i.a.w); o.zn = 0; o.r = uint2(0, 0);\n"
     "#ifdef NR\n"
-    "  if (i.a.z >> 16) o.r = mb.Load(int(i.a.z >> 16));\n"
+    "  if (i.a.z >> 16) { uint4 m = mb.Load(int(i.a.z >> 16)); o.r = m.xy;\n"
+    "    if (m.z != 0u && (mf.y >> 8) == 0u) { o.a.x = m.z; o.a.y |= 0x10000000u; } }\n"
     "#endif\n"
     "  return o; }\n"
     "Texture2D<uint> vr : register(t0);\n"
@@ -82,6 +83,9 @@ static const char hw_src[] =
     "Buffer<float4> rb : register(t3);\n"
     "SamplerState sl : register(s0);\n"
     "uint V(int x, int y) { return vr.Load(int3(x & 1023, y & 511, 0)); }\n"
+    /* native textures (texstore.h): texel u, v of a page, palette included; a = where the block is (tpage bit 28 set) */
+    "Texture2DArray<uint> st : register(t4);\n"
+    "uint NT(int u, int v, uint a) { return st.Load(int4(int(a & 2047u) - 256 + u, int((a >> 11) & 2047u) - 256 + v, int(a >> 22), 0)); }\n"
     "float4 C15(uint c) { return float4(float(c & 31u), float((c >> 5) & 31u), float((c >> 10) & 31u),\n"
     "                                   float((c >> 15) & 1u) * 31.0) / 31.0; }\n"
     "static const int DT[16] = { -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2 };\n"
@@ -295,7 +299,8 @@ static const char hw_src[] =
     "  v = ((v & ~(twmy * 8)) | ((twoy & twmy) * 8)) & 255;\n"
     "  int tpx = int(tp & 15u) * 64, tpy = int((tp >> 4) & 1u) * 256, cx = int(ca & 0xFFFFu), cy = int(ca >> 16);\n"
     "  uint t;\n"
-    "  if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }\n"
+    "  if ((tp & 0x10000000u) != 0u) t = NT(u, v, ca);\n"
+    "  else if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }\n"
     "  else if (depth == 1u) { uint w = V(tpx + (u >> 1), tpy + v); t = V(cx + int((w >> ((u & 1) * 8)) & 255u), cy); }\n"
     "  else t = V(tpx + u, tpy + v);\n"
     "  return t;\n"
@@ -363,7 +368,8 @@ static const char hw_src[] =
     "    int tpx = int(tp & 15u) * 64, tpy = int((tp >> 4) & 1u) * 256;\n"
     "    int cx = int(i.a.x & 0xFFFFu), cy = int(i.a.x >> 16);\n"
     "    uint depth = fl & 3u, t;\n"
-    "    if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }\n"
+    "    if ((tp & 0x10000000u) != 0u) t = NT(u, v, i.a.x);\n"
+    "    else if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }\n"
     "    else if (depth == 1u) { uint w = V(tpx + (u >> 1), tpy + v); t = V(cx + int((w >> ((u & 1) * 8)) & 255u), cy); }\n"
     "    else t = V(tpx + u, tpy + v);\n"
     /* replacement: the texel position inside the uploaded region -> the same spot of its picture in the atlas.
@@ -652,8 +658,14 @@ static int S, W, H, shaders_ok;
 #define SEG_MAX 32768
 static HwVert *verts;
 static int nverts;
+static uint16_t vmat[VB_MAX / 3 + 1];   /* the texture block of each triangle in verts (texstore.h), 0 = none */
 static struct { int sub, dm, x0, y0, x1, y1, first, n, mesh; } runs[RUN_MAX];   /* mesh: index into insts, -1 = polygons */
 static int nruns, nsegs;
+#define LATER_MAX 64                        /* uploads not yet in the hi-res picture (hw_blit_later) */
+static struct { int x0, y0, x1, y1; } later[LATER_MAX];
+static int nlater, later_busy;
+static void later_now(int x0, int y0, int x1, int y1);
+static struct { int run, first, n, next; float x0, y0, x1, y1; } segs[SEG_MAX];   /* next: the run's next segment */
 /* models kept on the GPU (gpu_d3d11.h, as in gpu_sdl.c): each is a run of its own; its `verts` are only the cover */
 #define INST_MAX 2048
 static ID3D11VertexShader *vs_mesh[2];                /* [1] = the MSAA build */
@@ -666,6 +678,7 @@ static struct { float m[12]; uint32_t flags[4]; float eye[4]; int id, room, gi, 
    shifted by the objects' gap, which would let room pieces up to the gap apart paint over each other in list order */
 static ID3D11VertexShader *vs_room[2];                /* [1] = the MSAA build */
 static ID3D11PixelShader *ps_room[2], *ps_roomz[2];   /* ps_main / ps_pw with NR */
+static ID3D11PixelShader *ps_roomm;                   /* ps_xm with NR (x_draw) */
 static ID3D11PixelShader *ps_objc[2], *ps_objo[2];    /* native objects near the camera: colour, object depth (ps_owe with NR) */
 static ID3D11InputLayout *layout_r;
 static ID3D11RasterizerState *rs_r[2];                /* [1]: back faces too */
@@ -676,10 +689,12 @@ static struct { ID3D11Buffer *b; int n, nback, nglass, nmat; uint16_t *mat; } ro
    the vertices' a[2], and the vertex shader looks its picture up in a table (matb), worked out before each batch. */
 #define MAT_MAX 65536
 static struct { uint32_t clut, tp, lim; uint8_t depth; } mats[MAT_MAX];   /* 0 = none */
-static uint32_t mat_val[MAT_MAX][2], mat_seen[MAT_MAX], mat_batch;
+static uint32_t mat_val[MAT_MAX][4], mat_seen[MAT_MAX], mat_batch;
 static uint16_t mat_hash[MAT_MAX * 2];
 static int nmat = 1;
 static ID3D11Buffer *matb; static ID3D11ShaderResourceView *matv;
+int hw_native_on(void);
+#include "texstore.h"
 #define GIDX_MAX 65536
 static uint16_t gidx[GIDX_MAX];                        /* the batch's see-through faces (hw_glass_add); insts gi, gn, gsub */
 static int ngidx;
@@ -769,6 +784,11 @@ static void room_init(void) {
         b = NULL;
         if (compile_src(comp, hw_src, sizeof hw_src - 1, def[k], "ps_pw", k ? "ps_4_1" : "ps_4_0", &b)) {
             ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_roomz[k]);
+            ID3D10Blob_Release(b);
+        }
+        b = NULL;
+        if (!k && compile_src(comp, hw_src, sizeof hw_src - 1, def[0], "ps_xm", "ps_4_0", &b)) {   /* (xtex has one sample) */
+            ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_roomm);
             ID3D10Blob_Release(b);
         }
         for (int o = 0; o < 2; o++) {
@@ -1008,6 +1028,7 @@ void hw_end(void) {
     hw_flush();
     free_target();
     S = 0;
+    nlater = 0;   /* a new picture starts as a copy of all of VRAM */
 }
 
 static void quad(HwVert *o, float x0, float y0, float x1, float y1, uint32_t a0, uint32_t fl) {
@@ -1150,58 +1171,115 @@ static int mat_span(int a, int b, int *start) {   /* as texpack.c span */
     for (int p = 64; p <= 256; p <<= 1) if (a / p == b / p) { *start = a / p * p; return p; }
     return 0;
 }
-static unsigned mat_of(const HwRoomVert *v) {
-    const uint32_t lim = v->a[3], depth = v->a[2] & 3;
-    if (!lim && !(v->a[2] & HWF_TEX) || depth == 3) return 0;
+static int mat_miss;   /* a textured face got no number: VRAM is needed from then on */
+static unsigned mat_key(uint32_t clut, uint32_t tp, uint32_t depth, int u0, int v0, int u1, int v1) {
     int bu, bv;
-    const int pu = mat_span((int)(lim & 255), (int)(lim >> 16 & 255), &bu), pv = mat_span((int)(lim >> 8 & 255), (int)(lim >> 24), &bv);
-    if (!pu || !pv) return 0;
+    const int pu = mat_span(u0, u1, &bu), pv = mat_span(v0, v1, &bv);
+    if (depth == 3 || !pu || !pv) { mat_miss = 1; return 0; }
     const uint32_t box = (uint32_t)bu | (uint32_t)bv << 8 | (uint32_t)(bu + pu - 1) << 16 | (uint32_t)(bv + pv - 1) << 24;
-    const uint32_t clut = depth == 2 ? 0 : v->a[0], tp = v->a[1] & 31;
+    if (depth == 2) clut = 0;
+    tp &= 31;
     uint32_t h = (clut * 2654435761u ^ (box + depth) * 2246822519u ^ tp * 3266489917u); h ^= h >> 15;
     for (;; h++) {
         const unsigned k = mat_hash[h % (MAT_MAX * 2)];
         if (!k) break;
         if (mats[k].clut == clut && mats[k].tp == tp && mats[k].lim == box && mats[k].depth == depth) return k;
     }
-    if (nmat >= MAT_MAX) { static int once; if (!once++) rt_logf("hwgpu: too many texture blocks, the rest without texture packs\n"); return 0; }
+    if (nmat >= MAT_MAX) { static int once; if (!once++) rt_logf("hwgpu: too many texture blocks, the rest without texture packs\n"); mat_miss = 1; return 0; }
     mats[nmat].clut = clut; mats[nmat].tp = tp; mats[nmat].lim = box; mats[nmat].depth = (uint8_t)depth;
     mat_hash[h % (MAT_MAX * 2)] = (uint16_t)nmat;
     return (unsigned)nmat++;
 }
-static void mat_tag(int k, int i) {   /* block k for run i's drawing area */
+static unsigned mat_of(const HwRoomVert *v) {
+    const uint32_t lim = v->a[3];
+    if (!lim && !(v->a[2] & HWF_TEX)) return 0;
+    return mat_key(v->a[0], v->a[1], v->a[2] & 3, (int)(lim & 255), (int)(lim >> 8 & 255), (int)(lim >> 16 & 255), (int)(lim >> 24));
+}
+static unsigned mat_tri(const HwVert *t) {   /* a polygon's or sprite's triangle; its box as tex_tag has it */
+    const uint32_t fl = t[0].flags, lim = t[0].uvlim, tp = t[0].tpage;
+    if (!(fl & HWF_TEX) || fl >> 12 & 3) return 0;
+    int u0 = (int)(lim & 255), v0 = (int)(lim >> 8 & 255), u1 = (int)(lim >> 16 & 255), v1 = (int)(lim >> 24);
+    if (fl & HWF_RECT) {
+        int w = 0, h = 0;
+        for (int i = 0; i < 3; i++) { if ((int)t[i].u > w) w = (int)t[i].u; if ((int)t[i].v > h) h = (int)t[i].v; }
+        u1 = fl & HWF_FLIPX ? u0 : u0 + w - 1; v1 = fl & HWF_FLIPY ? v0 : v0 + h - 1;
+        if (fl & HWF_FLIPX) u0 = u0 - w + 1;
+        if (fl & HWF_FLIPY) v0 = v0 - h + 1;
+    }
+    if (u0 < 0 || u1 > 255 || u0 > u1) { u0 = 0; u1 = 255; }   /* wraps around the page */
+    if (v0 < 0 || v1 > 255 || v0 > v1) { v0 = 0; v1 = 255; }
+    const int mx = (int)(tp >> 8 & 31), my = (int)(tp >> 13 & 31);   /* texture window */
+    if (mx) { u0 = (int)(tp >> 18 & 31 & (uint32_t)mx) * 8; u1 = u0 | (~(mx * 8) & 255); }
+    if (my) { v0 = (int)(tp >> 23 & 31 & (uint32_t)my) * 8; v1 = v0 | (~(my * 8) & 255); }
+    return mat_key(t[0].clut, tp, fl & 3, u0, v0, u1, v1);
+}
+static int vr_need = 1, matb_new, st_over;   /* this batch reads the copy of VRAM; the table changed; the store ran full */
+static void mat_tag(int k, int i, int nt) {   /* block k for run i's drawing area */
     if (mat_seen[k] == mat_batch) return;
     mat_seen[k] = mat_batch;
     HwVert t[3];
     memset(t, 0, sizeof t);
-    t[0].flags = HWF_TEX | mats[k].depth; t[0].clut = mats[k].clut; t[0].tpage = mats[k].tp; t[0].uvlim = mats[k].lim;
-    tex_tag(t, runs[i].x0, runs[i].y0, runs[i].x1, runs[i].y1);
-    mat_val[k][0] = t[0].rep; mat_val[k][1] = t[0].rrect;
+    if (tex_active()) {
+        t[0].flags = HWF_TEX | mats[k].depth; t[0].clut = mats[k].clut; t[0].tpage = mats[k].tp; t[0].uvlim = mats[k].lim;
+        tex_tag(t, runs[i].x0, runs[i].y0, runs[i].x1, runs[i].y1);
+    }
+    int64_t a = nt ? st_get((unsigned)k, runs[i].x0, runs[i].y0, runs[i].x1, runs[i].y1) : 0;
+    if (a < 0) { st_over = 1; a = 0; }
+    if (!a) vr_need = 1;
+    if (mat_val[k][0] != t[0].rep || mat_val[k][1] != t[0].rrect || mat_val[k][2] != (uint32_t)a) matb_new = 1;
+    mat_val[k][0] = t[0].rep; mat_val[k][1] = t[0].rrect; mat_val[k][2] = (uint32_t)a;
 }
 static void mat_update(void) {   /* before a batch is drawn */
     static int had;
+    const int nt = st_on() && st_init(), act = tex_active() || nt;
     int any = 0;
-    if (!tex_active() && !had) return;
-    mat_batch++;
-    for (int i = 0; i < nruns; i++) {
-        const int in = runs[i].mesh;
-        if (in < 0 || !insts[in].room) continue;
-        any = 1;
-        if ((insts[in].room - 1) & HWR_LOOSE) {
-            for (int j = insts[in].gi; j < insts[in].gi + insts[in].gn; j += 3) if (loose_v[j].a[2] >> 16) mat_tag((int)(loose_v[j].a[2] >> 16), i);
-        } else for (int j = 0; j < rooms[insts[in].id].nmat; j++) mat_tag(rooms[insts[in].id].mat[j], i);
+    vr_need = 1;
+    if (!act && !had) return;
+    for (int pass = 0; pass < 2; pass++) {   /* again from an empty store when it ran full */
+        mat_batch++;
+        any = st_over = 0; vr_need = !nt || mat_miss;
+        for (int i = 0; i < nruns; i++) {
+            const int in = runs[i].mesh;
+            if (in < 0 || !insts[in].room) continue;
+            any = 1;
+            if (insts[in].flags[1] >> 8) vr_need = 1;   /* a texture window of its own: vs_room leaves the store alone */
+            if ((insts[in].room - 1) & HWR_LOOSE) {
+                for (int j = insts[in].gi; j < insts[in].gi + insts[in].gn; j += 3) if (loose_v[j].a[2] >> 16) mat_tag((int)(loose_v[j].a[2] >> 16), i, nt);
+            } else for (int j = 0; j < rooms[insts[in].id].nmat; j++) mat_tag(rooms[insts[in].id].mat[j], i, nt);
+        }
+        for (int s = 0; nt && s < nsegs; s++)
+            for (int t = segs[s].first; t < segs[s].first + segs[s].n; t += 3) {
+                if (vmat[t / 3]) mat_tag(vmat[t / 3], segs[s].run, nt);
+                else if ((verts[t].flags >> 12 & 3) == 2) vr_need = 1;   /* shows VRAM itself */
+            }
+        if (!st_over || pass) break;
+        st_clear();
     }
-    had = tex_active();
+    if (nt) {
+        for (int t = 0; t < nverts / 3; t++) {
+            const uint32_t a = vmat[t] ? mat_val[vmat[t]][2] : 0;
+            if (a) for (int q = 3 * t; q < 3 * t + 3; q++) { verts[q].clut = a; verts[q].tpage |= 1u << 28; }
+        }
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 4, 1, &st_srv);
+        st_vr += (uint32_t)vr_need;
+        st_log();
+    }
+    had = act;
     if (!any) return;
     if (!matb) {
         D3D11_BUFFER_DESC d = { sizeof mat_val, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0, 0 };
-        if (FAILED(ID3D11Device_CreateBuffer(dev, &d, NULL, &matb))) { matb = NULL; return; }
+        D3D11_SUBRESOURCE_DATA sd0 = { mat_val, 0, 0 };
+        if (FAILED(ID3D11Device_CreateBuffer(dev, &d, &sd0, &matb))) { matb = NULL; vr_need = 1; return; }
         D3D11_SHADER_RESOURCE_VIEW_DESC sd; memset(&sd, 0, sizeof sd);
-        sd.Format = DXGI_FORMAT_R32G32_UINT; sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sd.Buffer.NumElements = MAT_MAX;
+        sd.Format = DXGI_FORMAT_R32G32B32A32_UINT; sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sd.Buffer.NumElements = MAT_MAX;
         ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)matb, &sd, &matv);
+        matb_new = 0;
     }
-    D3D11_BOX b = { 0, 0, 0, (UINT)nmat * 8, 1, 1 };
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)matb, 0, &b, mat_val, 0, 0);
+    if (matb_new) {
+        const D3D11_BOX b = { 0, 0, 0, (UINT)nmat * sizeof mat_val[0], 1, 1 };
+        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)matb, 0, &b, mat_val, 0, 0);
+        matb_new = 0;
+    }
     ID3D11DeviceContext_VSSetShaderResources(ctx, 6, 1, &matv);
 }
 static int hw_room_buf(int id, const HwRoomVert *v, int n, int nback, int nglass);
@@ -1342,7 +1420,7 @@ static void draw_room(int i, int z) {
     ID3D11DeviceContext_VSSetShader(ctx, vs_room[k], NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(ctx, 1, 1, &cb_m);
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 1, 1, &cb_m);
-    ID3D11DeviceContext_PSSetShader(ctx, z == 1 ? ps_roomz[k] : z == 2 ? ps_objo[k] : close ? ps_objc[k] : ps_room[k], NULL, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, z == 1 ? ps_roomz[k] : z == 2 ? ps_objo[k] : z == 3 ? ps_roomm : close ? ps_objc[k] : ps_room[k], NULL, 0);
     ID3D11DeviceContext_RSSetState(ctx, (room_bias ? rs_rb : rs_r)[two == HWR_BACK || two & HWR_GLASS]);
     if (loose) ID3D11DeviceContext_Draw(ctx, (UINT)insts[in].gn, (UINT)insts[in].gi);
     else if (two & HWR_GLASS) {   /* sorted and turned by hooks.c glass_order; z = the part: 0 or the darkening one (-1) */
@@ -1403,6 +1481,7 @@ void hw_guard(int x0, int y0, int x1, int y1) {
     if (x1 > 1023 || y1 > 511) { x0 = y0 = 0; x1 = 1023; y1 = 511; }
     if (rd_x0 <= rd_x1 && !(x1 < rd_x0 || x0 > rd_x1 || y1 < rd_y0 || y0 > rd_y1)) hw_flush();
     hw_mark(y0, y1);
+    if (hw_native_on()) hw_touch(x0, y0, x1, y1);
 }
 
 /* 2D triangles a, b (3 vertices each): 1 when their interiors may overlap (separating axis test on the 6 edge
@@ -1439,7 +1518,6 @@ static int tri_overlap(const HwVert *a, const HwVert *b) {
    in `verts` (segments); hw_flush writes them to the vertex buffer grouped by run. */
 #define LOOK_RUNS 24      /* how far back (in runs) a piece may look for a run with the same state */
 #define LOOK_TRIS 2048    /* most triangles / segments checked for one piece (else it starts a new run) */
-static struct { int run, first, n, next; float x0, y0, x1, y1; } segs[SEG_MAX];   /* next: the run's next segment */
 static int run_seg0[RUN_MAX], run_segl[RUN_MAX];   /* first / last segment of each run */
 static float run_bb[RUN_MAX][4];                   /* each run's bounding box */
 static int run_merge(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_RUNMERGE"); z = e ? atoi(e) : 1; } return z; }
@@ -1482,8 +1560,36 @@ static int seg_clear(int K, int self, const HwVert *v, int n, const float *bb) {
     return 1;
 }
 
+/* What the game uploads also belongs in the hi-res picture, as native pixels: a movie's frame, but also every texture, and those are
+   hardly ever looked at there. The native renderer keeps such an upload waiting until something draws on it, copies it, shows it or
+   reads the picture back. */
+void gpu_blit(int x, int y, int w, int h);   /* gpu.c */
+static void later_now(int x0, int y0, int x1, int y1) {   /* the waiting ones that touch this area */
+    if (!nlater || later_busy) return;
+    later_busy = 1;
+    for (int i = 0; i < nlater;) {
+        if (later[i].x0 > x1 || later[i].x1 < x0 || later[i].y0 > y1 || later[i].y1 < y0) { i++; continue; }
+        const int x = later[i].x0, y = later[i].y0, w = later[i].x1 - x + 1, h = later[i].y1 - y + 1;
+        later[i] = later[--nlater];
+        gpu_blit(x, y, w, h);
+    }
+    later_busy = 0;
+}
+void hw_blit_later(int x, int y, int w, int h) {
+    if (!hw_native_on() || !st_on() || x < 0 || y < 0 || x + w > 1024 || y + h > 512) { gpu_blit(x, y, w, h); return; }
+    for (int i = 0; i < nlater; i++) if (later[i].x0 <= x && later[i].y0 <= y && later[i].x1 >= x + w - 1 && later[i].y1 >= y + h - 1) return;
+    if (nlater == LATER_MAX) later_now(0, 0, 1023, 511);
+    later[nlater].x0 = x; later[nlater].y0 = y; later[nlater].x1 = x + w - 1; later[nlater++].y1 = y + h - 1;
+}
+
 void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1) {
     if (!S || n <= 0) return;
+    if (nlater && !later_busy) {
+        float b[4];
+        tri_box(v, n, b);
+        const int x0 = (int)(b[0] / (float)S) - 1, y0 = (int)(b[1] / (float)S) - 1, x1 = (int)(b[2] / (float)S) + 1, y1 = (int)(b[3] / (float)S) + 1;
+        later_now(x0 > cx0 ? x0 : cx0, y0 > cy0 ? y0 : cy0, x1 < cx1 ? x1 : cx1, y1 < cy1 ? y1 : cy1);
+    }
     if (!dsv) dm = HW_DM_NONE;
     const int mesh = mesh_next;
     if (nverts + n > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
@@ -1498,6 +1604,10 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
     if (!join && K >= 0 && run_merge()) join = seg_clear(K, dm == HW_DM_TW, v, n, bb);
     memcpy(verts + nverts, v, (size_t)n * sizeof *v);
     for (int t = 0; t + 3 <= n; t += 3) tex_tag(verts + nverts + t, cx0, cy0, cx1, cy1);   /* texture packs; also clears rep for all */
+    {
+        const int nt = st_on();
+        for (int t = 0; t + 3 <= n; t += 3) vmat[(nverts + t) / 3] = (uint16_t)(nt ? mat_tri(verts + nverts + t) : 0);
+    }
     if (join) {
         runs[K].n += n;
         float *rb = run_bb[K];
@@ -1723,6 +1833,22 @@ static void x_draw(void) {
             world = 1;
             over = marks && !room && (runs[i].mesh >= 0 ? mb[2] > mb[0] : bb[0] < mb[2] && bb[2] > mb[0] && bb[1] < mb[3] && bb[3] > mb[1]);
         }
+        if (room && marks && world && ps_roomm && (insts[runs[i].mesh].room - 1) & HWR_ICON && !((insts[runs[i].mesh].room - 1) & HWR_GLASS)) {   /* a native item over everything */
+            D3D11_RECT sr = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
+            if (sr.right <= sr.left || sr.bottom <= sr.top) continue;
+            if (!set) {
+                set = 1;
+                set_pass(0);
+                ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &xrtv, NULL);
+                ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_off, 0);
+            }
+            ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sr);
+            ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xFFFFFFFF);
+            draw_room(i, 3);
+            if (sr.left < mb[0]) mb[0] = (float)sr.left; if (sr.top < mb[1]) mb[1] = (float)sr.top;
+            if (sr.right > mb[2]) mb[2] = (float)sr.right; if (sr.bottom > mb[3]) mb[3] = (float)sr.bottom;
+            continue;
+        }
         if (runs[i].sub || room || (!clr && dm != HW_DM_TEST && !mark && !over)) continue;
         D3D11_RECT sc = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
         if (sc.right <= sc.left || sc.bottom <= sc.top) continue;
@@ -1755,7 +1881,7 @@ void hw_flush(void) {
     if (!S || !nverts) { oc_nb = oc_nv = 0; return; }
     gt_begin();
     mat_update();
-    if (dirty_y0 <= dirty_y1) {
+    if (vr_need && dirty_y0 <= dirty_y1) {
         D3D11_BOX box = { 0, (UINT)dirty_y0, 0, 1024, (UINT)dirty_y1 + 1, 1 };
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)vtex, 0, &box, vram + dirty_y0 * 1024, 2048, 0);
         hw_prof_rows += (uint64_t)(dirty_y1 - dirty_y0 + 1);
@@ -1886,7 +2012,10 @@ void hw_flush(void) {
             ID3D11DeviceContext_OMSetDepthStencilState(ctx, (insts[runs[i].mesh].room - 1) & HWR_FLAT ? ds_off : gl && !((insts[runs[i].mesh].room - 1) & HWR_SOLID) ? ds_test : ds_pre, 0);
             ID3D11DeviceContext_OMSetBlendState(ctx, bs_dual, NULL, 0xFFFFFFFF);
             const int ls = (insts[runs[i].mesh].room - 1) & HWR_LOOSE;
-            if (insts[runs[i].mesh].fresh || (insts[runs[i].mesh].room - 1) & HWR_ICON) ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+            static int item;   /* HWR_ICON: the one whose depth is in zrv */
+            const int icon = (insts[runs[i].mesh].room - 1) & HWR_ICON, own = icon ? (insts[runs[i].mesh].room - 1) >> 16 & 255 : 0;
+            if (insts[runs[i].mesh].fresh || icon && (!own || own != item)) ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+            item = own;
             const int low = !gl && (insts[runs[i].mesh].room - 1) & HWR_LOW;
             if (!gl && (insts[runs[i].mesh].room - 1) & HWR_BODY && nbody < 32) body[nbody++] = i;
             if (i < rowe && !((insts[runs[i].mesh].room - 1) & HWR_OBJ)) ;   /* room_row drew it */
@@ -2057,9 +2186,12 @@ static void copy_piece(int sx, int sy, int dx, int dy, int w, int h) {
 /* VRAM -> VRAM copy of the detailed pixels (mask bits are not checked here) */
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     if (!S) return;
+    if (sx + w > 1024 || sy + h > 512 || dx + w > 1024 || dy + h > 512) later_now(0, 0, 1023, 511);
+    later_now(sx, sy, sx + w - 1, sy + h - 1); later_now(dx, dy, dx + w - 1, dy + h - 1);
     hw_flush();
     copy_piece(sx, sy, dx, dy, w, h);
     hw_mark(dy, dy + h - 1);
+    hw_touch(dx, dy, dx + w - 1, dy + h - 1);
 }
 
 /* contact shadows (ao_src): draws the shown region (hi-res pixels) of the resolved picture with them into ao_out.
@@ -2172,6 +2304,7 @@ static int ao_view(int x, int y, int w, int h) {
 /* the whole hi-res picture, with the shown part as on the screen, for the CPU to read (unmap staging after) */
 static int map_picture(D3D11_MAPPED_SUBRESOURCE *m) {
     if (!S) return 0;
+    later_now(0, 0, 1023, 511);
     hw_flush();
     if (!staging) {
         D3D11_TEXTURE2D_DESC t = { 0 };
@@ -2224,6 +2357,7 @@ const uint16_t *hw_readback(void) {
    batched work first and waits for the GPU (used rarely: save states, scale changes, first read of a GPU-only area). */
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     if (!S || x0 > x1 || y0 > y1) return 0;
+    later_now(x0, y0, x1, y1);
     hw_flush();
     if (!staging) {
         D3D11_TEXTURE2D_DESC t = { 0 };
@@ -2321,6 +2455,8 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     if (!S) return;
     gt_frame_start();
     oc_read();
+    if (sx + w > 1024 || sy + h > 512) later_now(0, 0, 1023, 511);
+    later_now(sx - 2, sy - 2, sx + w + 2, sy + h + 2);
     hw_flush();
     if (NS > 1) {   /* resolve only the shown region (wraps at the VRAM edge: clamp, like the view) */
         int rx = sx * S - 2, ry = sy * S - 2, rw = w * S + 4, rh = h * S + 4;   /* + 2 px: filters read the border */

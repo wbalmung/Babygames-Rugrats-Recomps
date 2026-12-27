@@ -4758,6 +4758,10 @@ static int nobj_list(int k, int back) {
     rp_ix = ix; rp_n = c[0]; rp_sub = c[1]; rp_e1 = 0;
     return o;
 }
+/* Models drawn with no depth class: ov_group = over everything else, sorted by a depth of their own (first person: the held toy, the
+   egg basket; vm_top_draw), one number per item; ov_flat = one see-through panel at its place in the list (dark_panel, its depth at 1/4).
+   nobj_twin: the same model address holding another shape in the same frame (the egg mounds, EB_HEAP) */
+static int ov_group, ov_flat, nobj_twin;
 /* The see-through faces of a model, back to front as the game's ordering table has them: by its key (average depth of the first
    three corners / 8, flags 8 and 0x10 one step nearer / further), at the same key the later face first. They go in as one packet
    at their average key, so other see-through things (shadows, sprites) keep their place before or behind them. */
@@ -4788,7 +4792,7 @@ static void obj_glass(int k, uint32_t m, const double r[9], const double t[3], c
             if (!(fl & 1) && !gte_obj_backface &&
                 A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]) <= 0) continue;
             const uint32_t mode = (type & 4 ? mem_r32(p + 16) >> 21 | nobj[k].mod : fl >> 5) & 3;
-            int key = (int)((A[2] + B[2] + C[2]) * zsf / 4096) >> 3;
+            int key = (int)((A[2] + B[2] + C[2]) * zsf / 4096) >> (ov_flat ? 5 : 3);
             key += fl & 0x10 ? 1 : fl & 8 ? -1 : 0;
             f[n].key = key < 0 ? 0 : key > ROOM_KEY - 1 ? ROOM_KEY - 1 : key;
             f[n].i = face; f[n].v = at; f[n].c = d ? 3 : c; f[n].sub = mode == 2; f[n].e1 = (int)mode | (type & 4 ? 0 : 4);
@@ -4813,7 +4817,7 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
     const uint32_t m = cpu.r[4], par = cpu.r[6];
     if (nearest < 0) { const char *e = getenv("RUGRATS_NATIVEOBJ"); nearest = e ? atoi(e) : 1; lg = getenv("RUGRATS_NATIVEOBJLOG") != NULL; e = getenv("RUGRATS_NATIVENEAR"); lens = e ? atoi(e) != 0 : 1; }
     /* near_pass: beside the camera, where the game never drew it; the GPU clips its faces, so no rules for those are needed (RUGRATS_NATIVENEAR=0: the game's) */
-    if (!opt.native_rooms || !nearest || gte_dcls != DCLS_OBJ || near_pass && !lens || !m || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
+    if (!opt.native_rooms || !nearest || gte_dcls != DCLS_OBJ && !ov_group && !ov_flat || near_pass && !lens || !m || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
     /* the posed parents in the hub (Grandpa, DiDi, Stu: 4093..4095, Stu's legs 4092) and Stu's crate (4091): by true depth; his
        legs count as a prop, like the crate they hang in front of, and keep a rule of their own (HWR_LOW). RUGRATS_NATIVEPOSED=0 = the game's */
     static int posed = -1;
@@ -4823,7 +4827,7 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
     if (bone && nearest > 1) return 0;
     double ox, oy, h, w, r[9], t[3];
     gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
-    const uint32_t m48 = mem_r32(par + 0x48), m4c = mem_r32(par + 0x4c), mod = (m48 ? 4u : 0) | (m4c >> 21 & 3);
+    const uint32_t m48 = mem_r32(par + 0x48), m4c = mem_r32(par + 0x4c), mod = (m48 ? 4u : 0) | (m4c >> 21 & 3) | (uint32_t)nobj_twin << 3;
     if (nearest > 1 && t[2] < nearest || (m48 | m4c) && !glass_native() || m48 & ~0x02000000u || m4c & ~0x600000u) {
         if (lg) rt_logf("f%u native objects: %08x left to the game: parameters %08x %08x\n", present_count, m, m48, m4c);
         return 0;
@@ -4862,12 +4866,14 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
             if (lg) rt_logf("native objects: model %08x, %d vertices, %d faces: %s\n", m, nv, total, bad ? bad : nobj[k].semi ? "on the GPU but for see-through faces" : nobj[k].layers ? "on the GPU with layers" : "on the GPU");
         }
     }
-    /* whole object past the near limit and short of the distance where the game drops faces (average depth 16000, 80010174) */
-    if (nobj[k].state < 0 || nearest > 1 && t[2] - nobj[k].r < nearest || (t[2] + nobj[k].r) * 3 * (int32_t)gte_read(61) / 4096 >= 16000) {
-        if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x left to the game: %s, z %.0f, radius %d\n", present_count, m, nobj[k].state < 0 ? "not a mesh we know" : "far end", t[2], nobj[k].r);
+    if (nobj[k].state < 0 || nearest > 1 && t[2] - nobj[k].r < nearest) {
+        if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x left to the game: %s, z %.0f, radius %d\n", present_count, m, nobj[k].state < 0 ? "not a mesh we know" : "near", t[2], nobj[k].r);
         return 0;
     }
-    nobj[k].held = t[2] - nobj[k].r < 2048 && nobj_blocks(m, nobj[k].nv, r, t, ox, oy, h, w, nobj[k].held);
+    /* The game drops each face whose average depth is past 16000 (80010174), so an object on that line had holes. Here it is
+       drawn whole, or not at all once all of it is past the line */
+    if ((t[2] - nobj[k].r) * 3 * (int32_t)gte_read(61) / 4096 >= 16000) return 1;
+    nobj[k].held = !ov_group && !ov_flat && t[2] - nobj[k].r < 2048 && nobj_blocks(m, nobj[k].nv, r, t, ox, oy, h, w, nobj[k].held);
     const int pick = (near_pass || nobj[k].held) && nobj_pick(m, r, t, ox, oy, h, w, near_pass, nobj[k].held);
     if (lg && pick && present_count % 100 == 0) rt_logf("f%u native objects: %08x at the lens%s%s, some faces left out\n", present_count, m, near_pass && near_hide ? ", hidden" : "", nobj[k].held ? ", would fill the view" : "");
     float mt[12];
@@ -4876,12 +4882,13 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
         mt[j] = (float)(h * w * x + ox * z); mt[4 + j] = (float)(h * y + oy * z); mt[8 + j] = (float)z;
     }
     if (lg && t[2] - nobj[k].r < 160 && present_count % 100 == 0) rt_logf("f%u native objects: at the lens: %08x, centre %.0f %.0f %.0f, radius %d, %s, seen by the game at %08x\n", present_count, m, t[0], t[1], t[2], nobj[k].r, bone ? "bone" : "prop", cpu.r[16]);
-    const int two = HWR_OBJ | (gte_obj_backface ? HWR_BACK : 0) | (t[2] - nobj[k].r < 16384 ? HWR_NEAR : 0) | (bone && gte_oid_fixed != 4092u ? HWR_ACTOR : 0) |
+    const int two = ov_flat ? HWR_OBJ | HWR_FLAT : ov_group ? HWR_OBJ | HWR_ICON | ov_group << 16 | (gte_obj_backface ? HWR_BACK : 0) : HWR_OBJ | (gte_obj_backface ? HWR_BACK : 0) | (t[2] - nobj[k].r < 16384 ? HWR_NEAR : 0) | (bone && gte_oid_fixed != 4092u ? HWR_ACTOR : 0) |
                     (gte_oid_fixed == 4093u ? HWR_BODY : gte_oid_fixed == 4092u ? HWR_LOW : 0);
     const int solid = nobj[k].solid && (!pick || nobj_list(k, gte_obj_backface)), as = pick ? two | HWR_PICK : two;
     if (lg && present_count % 100 == 0) rt_logf("f%u native objects: drew %08x, list %08x, class %d, centre %.0f %.0f %.0f, caller %08x, solid %d\n", present_count, m, cpu.r[5], gte_dcls, t[0], t[1], t[2], cpu.r[31], nobj[k].solid);
     int gpu_rooms_shown(void);
-    if ((icon || !gpu_rooms_shown()) && solid) {   /* a HUD or menu icon, or no rooms (title screen): at its own place among the 2D packets, a step behind its see-through faces */
+    if (ov_group && solid) room_packet_at(ROOM_KEY, NOBJ_FIRST + k, mt, as, nobj[k].rd);   /* the item has an emptied list */
+    else if ((icon || !gpu_rooms_shown()) && solid) {   /* a HUD or menu icon, or no rooms (title screen): at its own place among the 2D packets, a step behind its see-through faces */
         const int key = (int)(t[2] * 3 * (int32_t)gte_read(61) / 4096) / 8 + 1;
         room_packet_at(key < 1 ? 1 : key > ROOM_KEY - 1 ? ROOM_KEY - 1 : key, NOBJ_FIRST + k, mt, icon ? (as & ~HWR_NEAR) | HWR_ICON : as, nobj[k].rd);
     } else if (solid) room_packet(NOBJ_FIRST + k, mt, as, nobj[k].rd);
@@ -4902,6 +4909,7 @@ int rt_hook_8003414c(void) {
     in = loose_shadow = 1; f_8003414c(); in = loose_shadow = 0;
     return 1;
 }
+int subpx_point(uint32_t addr, uint32_t val, double p[3]);
 static void loose_link(void) {
     static int on = -1, lg;
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVELOOSE"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_NATIVELOOSELOG") != NULL; }
@@ -4917,6 +4925,12 @@ static void loose_link(void) {
             for (int j = 0; j < 3; j++) P[k][j] = (r[3 * j] * x + r[3 * j + 1] * y + r[3 * j + 2] * z) / 4096 + t[j];
         }
         done = gpu_loose_poly(p, P, 0.5f);
+    } else if (cpu.r[31] == 0x800317a8u && gte_dcls == DCLS_OBJ) {   /* water (80030ce0): copies its corners by halves; they are still in its grid */
+        const uint32_t at[4] = { cpu.r[17], cpu.r[17] + 12, cpu.r[18], cpu.r[18] + 12 };
+        double P[4][3];
+        done = 1;
+        for (int k = 0; k < 4 && done; k++) done = subpx_point(at[k], mem_r32(p + 8 + 8 * (uint32_t)k), P[k]);
+        done = done && gpu_loose_poly(p, P, 0);
     } else if (gte_dcls == DCLS_OBJ) done = gpu_loose_poly(p, NULL, 0);
     else if (gte_dcls == DCLS_NONE) done = gpu_loose_poly(p, NULL, -1);   /* the sky, the golf arrow: drawn in list order, as ever */
     if (!done && gte_dcls == DCLS_NONE && !loose_shadow) done = gpu_pic_put(p);
@@ -5194,10 +5208,13 @@ static void vm_top_draw(void (*fn)(void)) {
     static int on = -1;
     static uint32_t tab[OT_N * 2], bits[OT_N / 32];
     if (on < 0) { const char *e = getenv("RUGRATS_FPTOP"); on = e ? atoi(e) != 0 : 1; }
+    static int serial;
     if (!on) { gte_near_sort = 1; fn(); gte_near_sort = 0; return; }
     for (uint32_t i = 0; i < OT_N * 2; i++) { tab[i] = mem_r32(OT_TAB + 4u * i); mem_w32(OT_TAB + 4u * i, 0); }
     for (uint32_t i = 0; i < OT_N / 32; i++) { bits[i] = mem_r32(OT_BITS + 4u * i); mem_w32(OT_BITS + 4u * i, 0); }
+    ov_group = serial = serial % 255 + 1;
     fn();
+    ov_group = 0;
     uint32_t first = 0, last = 0;
     for (uint32_t i = OT_N; i-- > 0; ) {
         const uint32_t h = mem_r32(OT_TAB + 8u * i), t = mem_r32(OT_TAB + 8u * i + 4u);
@@ -5238,8 +5255,9 @@ int rt_hook_80031b84(void) {
     }
     if (!in && dark_panel(cpu.r[4])) {   /* Visitors from Outer Space lights-off panel: no widescreen squeeze */
         const int prev = gte_dcls, ws = opt.widescreen;
-        opt.widescreen = WS_OFF; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1;
+        opt.widescreen = WS_OFF; gte_dcls = DCLS_NONE; gte_near_sort = 1; in = 1; ov_flat = 1;
         f_80031b84();
+        ov_flat = 0;
         opt.widescreen = ws; gte_dcls = prev; gte_near_sort = 0; in = 0;
         near_pass = 0; near_hide = 0; near_slot = -1;
         return 1;
@@ -5800,7 +5818,10 @@ static void eb_world(uint32_t o) {                      /* before the basket's o
     uint32_t save[32], hi = cpu.hi, l = cpu.lo;
     memcpy(save, cpu.r, sizeof save);
     cpu.r[4] = EB_OBJ; cpu.r[31] = 0x800323ecu;
-    eb_in = 1; f_80031b84(); eb_in = 0;
+    const int prev = gte_dcls;
+    if (opt.native_rooms) gte_dcls = DCLS_OBJ;   /* native rooms are painted first: without depth the eggs would show through walls */
+    eb_in = 1; nobj_twin = o == EB_HERS ? 2 : 1; f_80031b84(); eb_in = nobj_twin = 0;
+    gte_dcls = prev;
     memcpy(cpu.r, save, sizeof save);
     cpu.hi = hi; cpu.lo = l;
 }

@@ -48,6 +48,10 @@ int hw_samples(void);              /* MSAA samples in use (1 = off; lower than a
 void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, int cy1);
 void hw_note_read(int x0, int y0, int x1, int y1); /* native area queued draws read (texture/CLUT/blit) */
 void hw_guard(int x0, int y0, int x1, int y1);     /* native VRAM is about to be written here */
+void hw_touch(int x0, int y0, int x1, int y1);     /* the same area for the native textures (texstore.h) */
+void hw_blit_later(int x, int y, int w, int h);    /* an upload was written: it goes into the hi-res picture, if anything needs it there (gpu_blit) */
+void gpu_blit(int x, int y, int w, int h);
+int hw_native_on(void);                            /* gpu.c: the native renderer is on */
 void hw_mark(int y0, int y1);                      /* native rows changed (upload before next draws) */
 int hw_deco(void);   /* 1 = this renderer sorts OID_DECOR models (hw.h) in its depth buffer (gpu_sdl.c) */
 /* models kept on the GPU (gpu_sdl.c, gpu_d3d11.c; seasonal.c hanging decorations): triangles with a flat colour each, uploaded once.
@@ -72,7 +76,7 @@ void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int tw
    that gap is worked out per pixel, and it is stored in the object depth (oz); HWR_ACTOR = a character: a little nearer still */
 enum { HWR_BACK = 1, HWR_OBJ = 2, HWR_NEAR = 4, HWR_ACTOR = 8, HWR_GLASS = 16 /* set by hw_glass_add */, HWR_LOOSE = 32, HWR_SOLID = 64, HWR_FLAT = 128 /* and by hw_loose_add */,
        HWR_BODY = 256, HWR_LOW = 512 /* a posed parent's body, and their legs: hidden behind the body up to 100 units in front of it (gpu.c POSED_LOW_GAP) */,
-       HWR_ICON = 1024 /* a 3D icon of the HUD or a menu: sorted within itself only */,
+       HWR_ICON = 1024 /* a 3D icon of the HUD or a menu: sorted within itself only; bits 16-23: pieces with the same number (not 0) are one item */,
        HWR_PICK = 2048 /* solid, but only the faces listed (hw_glass_add): n front ones, nsub back ones */ };
 /* the see-through faces of a native object: n + nsub numbers of its glass vertices, back to front (the nsub last ones darken: semi mode 2) */
 void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, const uint16_t *ix, int n, int nsub, int cx0, int cy0, int cx1, int cy1);
