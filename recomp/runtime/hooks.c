@@ -9086,7 +9086,7 @@ static struct { uint32_t pres[2], bar[2]; int32_t st[2], left[2], pos[2][3]; } g
 #define GQ_POOF  220                     /* 1/300 s */
 #define GQ_BAR_AT 80                     /* the bar comes out this long before the poof is over */
 static const int32_t gq_barpos[2][2] = { { 1950, -1250 }, { 2250, 500 } };   /* from the trunk: x, z */
-void f_8001a810(void); void f_80057244(void); void f_800514b0(void);
+void f_8001a810(void); void f_80057244(void); void f_800514b0(void); void f_800561b0(void);
 void seasonal_tree_pos(int32_t p[3]);
 static uint32_t gq_find(int id, int num) {   /* in the rooms' object lists */
     const uint32_t tbl = mem_r32(0x800C4A8Cu), n = mem_r32(0x800C4A9Cu);
@@ -9129,7 +9129,8 @@ static void gq_step(int k, int ticks) {
     if (gq.st[k] == 1) {
         const int held = mem_r32(P + 0x1f0) == p;
         if (!held && (mem_r32(p + 0x44) || mem_r8(p + 59) == 0xff || mem_r32(P + 0x1ec) == p)) return;   /* flying, or being lifted */
-        if (held && mem_r8(P + 0x18c)) return;       /* only between Tommy's actions */
+        if (held && (mem_r8(P + 0x18c) || mem_r32(P + 0x188) & 4)) return;   /* only between Tommy's actions; bit 4 = a throw
+                                                        has begun: only its end clears it, and without it he can't grab */
         const uint32_t w = held ? P : p;
         const double dx = (int32_t)mem_r32(w + 24) - tree[0], dz = (int32_t)mem_r32(w + 32) - tree[2], dy = (int32_t)mem_r32(w + 28) - tree[1];
         if (dx * dx + dz * dz > (double)GQ_NEAR * GQ_NEAR || dy < -1500 || dy > 500) return;
@@ -9139,6 +9140,9 @@ static void gq_step(int k, int ticks) {
             if (mem_r32(P + 0xf8) == p) mem_w32(P + 0xf8, 0);
             mem_w32(P + 0x1f0, 0);
             gcall(0x80060e8cu, f_80057244, P, 0x11, 0, 0);
+            /* His arms let go: the upper body follows the whole body's action again. The put-down's own action does that;
+               the holding pose (0x13) loops for ever, and under it the next pickup's grab event never comes. */
+            gcall(0x80056bccu, f_800561b0, P + 0xa8, 1, 0, 0);
             gcall(0x80078cbcu, f_8004a34c, p, 0, 0, 0);   /* into its room, for what follows */
         }
         for (int i = 0; i < 3; i++) gq.pos[k][i] = (int32_t)mem_r32(p + 24 + 4 * (uint32_t)i);
