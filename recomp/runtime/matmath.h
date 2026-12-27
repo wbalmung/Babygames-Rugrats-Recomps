@@ -1,11 +1,12 @@
 /* Included by gte.c only, in place: uses its static state. */
 /* The game's matrix routines (PsyQ library: 8009f2d8 / 8009f398 normalize, 8009f488 / 8009f598 matrix x matrix, 8009f724 matrix x
-   long vector, 8009fe18 rotate + translate) as plain arithmetic. The game's own rules use the results, so they are the same to the
+   long vector, 8009fbe8 / 8009fc38 / 8009fc64 x short vector, 8009fe18 rotate + translate) as plain arithmetic. The game's own rules use the results, so they are the same to the
    last bit: products cut to 1/4096, 16-bit limits. The rotation register is still set, code after them counts on it. Same time on
    the game's clock (4 a routine, 8 a GTE command).
    Native renderer: the bones of a character once more without rounding, for exact_mat (hooks.c).
    RUGRATS_MATMATH=0 = off, 2 = both and compare (log). RUGRATS_EXACTBONE=0 = the game's bones */
 void f_8009f2d8(void); void f_8009f398(void); void f_8009f488(void); void f_8009f598(void); void f_8009f724(void); void f_8009fe18(void); void f_8004a5dc(void);
+void f_8009fbe8(void); void f_8009fc38(void); void f_8009fc64(void);
 static int mm_mode(void) {
     static int m = -1;
     if (m < 0) { const char *e = getenv("RUGRATS_MATMATH"); m = e ? atoi(e) : 1; }
@@ -110,6 +111,27 @@ static void mm_rt(void) {
     mem_w32(r[6], fl);
     cpu.cycles += 4 + 8;
 }
+/* a2 = matrix a0 x the short vector a1: 8009fbe8 whole numbers, 8009fc38 16-bit ones; 8009fc64 the rotation register and the vector's x, y are
+   set already */
+static void mm_words(void) { for (uint32_t i = 0; i < 5; i++) cpu.r[8 + i] = mem_r32(cpu.r[4] + 4 * i); mm_rot(cpu.r[4]); }
+static void mm_short(int16_t x, int16_t y) {
+    uint32_t *r = cpu.r;
+    const int16_t v[3] = { x, y, (int16_t)mem_r16(r[5] + 4) };
+    for (int i = 0; i < 3; i++) r[8 + i] = (uint32_t)(int32_t)mm_s16((int32_t)(mm_dot(i, v) >> 12));
+    for (uint32_t i = 0; i < 3; i++) mem_w16(r[6] + 2 * i, (uint16_t)r[8 + i]);
+    r[2] = r[6];
+    cpu.cycles += 4 + 8 + 4;
+}
+static void mm_sv(void) {
+    uint32_t *r = cpu.r;
+    mm_words();
+    const int16_t v[3] = { (int16_t)mem_r16(r[5]), (int16_t)mem_r16(r[5] + 2), (int16_t)mem_r16(r[5] + 4) };
+    for (int i = 0; i < 3; i++) mem_w32(r[6] + 4 * (uint32_t)i, (uint32_t)(int32_t)(mm_dot(i, v) >> 12));
+    r[2] = r[6];
+    cpu.cycles += 4 + 8;
+}
+static void mm_ss(void) { mm_words(); cpu.cycles += 4; mm_short((int16_t)mem_r16(cpu.r[5]), (int16_t)mem_r16(cpu.r[5] + 2)); }
+static void mm_ss2(void) { mm_short(V[0].x, V[0].y); }
 /* n words written at out, n2 at out2; regs: a bit per register that has to agree */
 static int mm_run(void (*mine)(void), void (*orig)(void), uint32_t out, int n, uint32_t out2, int n2, uint32_t regs) {
     static int in;
@@ -145,6 +167,9 @@ int rt_hook_8009f2d8(void) { return mm_run(mm_norm, f_8009f2d8, 0, 0, 0, 0, 0xFF
 int rt_hook_8009f398(void) { return mm_run(mm_ortho, f_8009f398, cpu.r[5], 5, 0, 0, MM_KEEP); }
 int rt_hook_8009f488(void) { return mm_run(mm_mul0, f_8009f488, cpu.r[6], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
 int rt_hook_8009f724(void) { return mm_run(mm_long, f_8009f724, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
+int rt_hook_8009fbe8(void) { return mm_run(mm_sv, f_8009fbe8, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
+int rt_hook_8009fc38(void) { return mm_run(mm_ss, f_8009fc38, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
+int rt_hook_8009fc64(void) { return mm_run(mm_ss2, f_8009fc64, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
 int rt_hook_8009fe18(void) { return mm_run(mm_rt, f_8009fe18, cpu.r[5], 3, cpu.r[6], 1, 0xFFFFFFFEu); }
 
 /* ---- bones ------------------------------------------------------------ */

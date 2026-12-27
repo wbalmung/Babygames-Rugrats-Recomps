@@ -3445,14 +3445,19 @@ int rt_hook_8003f934(void) {
    HUD routine, the projection runs without the squeeze, so the frame lines up with the bar like on a 4:3 screen.
    RUGRATS_HUDGTE=0 = old behaviour. */
 void f_8002407c(void);
+/* gte.c project.h: these three without the GTE (native renderer) */
+int gte_native_on(void);
+void gte_project_list(void); void gte_project_shadow(void); void gte_project_sprites(void);
 int rt_hook_8002407c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
-    if (inside || !env || !opt.widescreen || cpu.r[31] != 0x8008f720u) return 0;
+    const int nat = gte_native_on();
+    if (inside) return 0;
+    if (!env || !opt.widescreen || cpu.r[31] != 0x8008f720u) { if (nat) gte_project_list(); return nat; }
     const int ws = opt.widescreen;
     inside = 1;
     opt.widescreen = WS_OFF;
-    f_8002407c();
+    if (nat) gte_project_list(); else f_8002407c();
     opt.widescreen = ws;
     inside = 0;
     return 1;
@@ -4910,7 +4915,9 @@ void f_8003414c(void);
 int rt_hook_8003414c(void) {
     static int in;
     if (in || !opt.native_rooms) return 0;
-    in = loose_shadow = 1; f_8003414c(); in = loose_shadow = 0;
+    in = loose_shadow = 1;
+    if (gte_native_on()) gte_project_shadow(); else f_8003414c();
+    in = loose_shadow = 0;
     return 1;
 }
 int subpx_point(uint32_t addr, uint32_t val, double p[3]);
@@ -4976,7 +4983,7 @@ int rt_hook_8008a954(void) {
     if (in || !opt.native_rooms || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
     const int prev = gte_dcls;
     in = 1; gte_dcls = DCLS_OBJ;
-    f_8008a954();
+    if (gte_native_on()) gte_project_sprites(); else f_8008a954();
     in = 0; gte_dcls = prev;
     return 1;
 }

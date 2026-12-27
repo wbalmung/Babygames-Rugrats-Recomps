@@ -1,0 +1,213 @@
+/* Included by gte.c only, in place: uses its static state. */
+/* The last points the native renderer had the PS1's geometry chip put on the screen, as plain arithmetic: the sky and the frames of the
+   HUD (8002407c), the blob shadow under a character (8003414c), pickup sprites (8008a954). What is drawn comes from the points in camera
+   space that go with them (subpx_tag_p3); the game itself needs the places on the screen to leave out what is not in the picture and
+   for its packets. Straight from the full numbers here, where the chip cuts to whole units first and divides by table: so close
+   to the camera a place can be some pixels off the chip's, and closer to the truth. The game's clock goes on as before.
+   RUGRATS_NATIVEPROJ=0 = off, 2 = every point also by the chip, compared (log). RUGRATS_EXACTSPRITE=0 = pickup sprites in whole units */
+static int pj_mode(void) {
+    static int m = -1;
+    if (m < 0) { const char *e = getenv("RUGRATS_NATIVEPROJ"); m = e ? atoi(e) : 1; }
+    return m;
+}
+int gte_native_on(void) { return opt.native_rooms && pj_mode(); }
+static void pj_compare(uint32_t v, int sx, int sy, uint32_t sz) {
+    static unsigned n, far_n, off1, off, zbad; static int worst;
+    const int s0 = sf, l0 = lm; const uint32_t f0 = FLAG;
+    gte_write(0, mem_r32(v)); gte_write(1, mem_r32(v + 4));
+    sf = 1; lm = 0;
+    rtp(0, 0);
+    sf = s0; lm = l0; FLAG = f0;
+    int d = abs(SXY[2][0] - sx); if (abs(SXY[2][1] - sy) > d) d = abs(SXY[2][1] - sy);
+    n++;
+    if (SZ[3] != sz) zbad++;
+    if (SZ[3] >= 1024) { far_n++; if (d == 1) off1++; else if (d > 1) off++; }
+    if (d > worst) worst = d;
+    if (n % 20000 == 0) rt_logf("project: %u points, depth differs %u; of %u not near the camera %u one pixel off, %u more; most anywhere %d\n", n, zbad, far_n, off1, off, worst);
+}
+/* The icons and frames of the HUD: the game moves them after, by whole pixels, so what counts there is the place itself. Whole units and
+   a quotient of 16 bits first, for the same pixels as ever */
+static int pj_whole;
+/* the point at v (three 16-bit numbers) through the transform that is set: its place on the screen to out, the depth is returned */
+static uint32_t pj_point(uint32_t v, uint32_t out) {
+    const int16_t p[3] = { (int16_t)mem_r16(v), (int16_t)mem_r16(v + 2), (int16_t)mem_r16(v + 4) };
+    double c[3];   /* camera space */
+    for (int i = 0; i < 3; i++) c[i] = (double)((int64_t)TR[i] * 4096 + mm_dot(i, p)) / 4096;
+    uint32_t sz = c[2] <= 0 ? 0 : c[2] >= 65535 ? 65535 : (uint32_t)c[2];
+    const int near_ = (uint32_t)H >= sz * 2;   /* nearer than half the picture's distance: the chip goes no further than 2 */
+    if (pj_whole) for (int i = 0; i < 3; i++) c[i] = floor(c[i]);
+    const double k = near_ ? 131071.0 / 65536 : pj_whole ? floor(H * 65536.0 / sz + 0.5) / 65536 : (double)H / c[2], lim = 32767;
+    double x = c[0], y = c[1] < -lim - 1 ? -lim - 1 : c[1] > lim ? lim : c[1];
+    if (!opt.widescreen) x = x < -lim - 1 ? -lim - 1 : x > lim ? lim : x;
+    else x = x * (double)ws_num / (double)ws_den;
+    const double fx = k * x + OFX / 65536.0, fy = k * y + OFY / 65536.0;
+    const int in = fx >= -0x400 && fx < 0x400 && fy >= -0x400 && fy < 0x400;
+    const int sx = fx < -0x400 ? -0x400 : fx >= 0x400 ? 0x3FF : (int)floor(fx), sy = fy < -0x400 ? -0x400 : fy >= 0x400 ? 0x3FF : (int)floor(fy);
+    const uint32_t xy = pack16((int16_t)sx, (int16_t)sy);
+    if (pj_mode() == 2) pj_compare(v, sx, sy, sz);
+    const int zmax = subpx_zmax();
+    const int whole = c[2] > 0 && !near_ && in && fabs(c[0]) < 32768 && fabs(c[1]) < 32768;
+    const int precise = opt.subpixel && whole && (opt.subpixel == 2 || !zmax || (int)sz < zmax);
+    const int dv = opt.depthfix && gte_dcls != DCLS_NONE && c[2] > 0 && !near_ && in;
+    const float iz = c[2] > 0 ? (float)(4096.0 / c[2]) : -1.0f;
+    const int qx = precise ? (int)floor((fx - sx) * 256 + 0.5) : 0, qy = precise ? (int)floor((fy - sy) * 256 + 0.5) : 0;
+    if (dv && gte_dcls == DCLS_OBJ) model_oid();
+    if (precise || dv) subpx_put(xy, precise, qx, qy, dv ? iz : -1.0f, dv ? gte_dcls : 0);
+    if (precise) subpx_putg(xy, iz);
+    if (!dv && opt.depthfix && gte_dcls != DCLS_NONE) subpx_world(xy);
+    mem_w32(out, xy);
+    if (opt.subpixel) {
+        float q[3] = { (float)c[0], (float)c[1], (float)c[2] };
+        if (xm_on()) for (int i = 0; i < 3; i++) q[i] = (float)((XM.r[3 * i] * p[0] + XM.r[3 * i + 1] * p[1] + XM.r[3 * i + 2] * p[2]) / 4096 + XM.t[i]);
+        subpx_tag_z(iz); subpx_tag_p3(q); subpx_tag(out, xy, precise, qx, qy);
+    }
+    return gte_near_sort ? sz / 4 : sz;
+}
+
+/* 8002407c: a1 points at a2 (8 bytes each) on the screen, 8 bytes each at 0x1f800000 (from 120 up in a buffer of its own): place, depth
+   / 4, and which sides of the box a0 (x, y, depth: least, most) it is outside of. In threes, as the game does. Returns where they are */
+void gte_project_list(void) {
+    uint32_t *r = cpu.r;
+    const uint32_t box = r[4], src = r[6], out = r[5] < 0x78 ? 0x1F800000u : mem_r32(0x800C3E84u);
+    const int n = (int32_t)r[5], g = n > 0 ? (n + 2) / 3 : 0;
+    const int x0 = (int16_t)mem_r16(box), x1 = (int16_t)mem_r16(box + 2), y0 = (int16_t)mem_r16(box + 4), y1 = (int16_t)mem_r16(box + 6);
+    const uint32_t z0 = mem_r16(box + 8), z1 = mem_r16(box + 10);
+    pj_whole = r[31] == 0x8008F720u;
+    for (uint32_t i = 0; i < 3 * (uint32_t)g; i++) {
+        const uint32_t o = out + 8 * i, z = pj_point(src + 8 * i, o) >> 2, xy = mem_r32(o);
+        const int x = (int16_t)xy, y = (int16_t)(xy >> 16);
+        mem_w16(o + 4, (uint16_t)z);
+        mem_w16(o + 6, (uint16_t)((x < x0) << 1 | (x1 < x) | (y < y0) << 2 | (y1 < y) << 3 | (z < z0) << 4 | (z1 < z) << 5));
+    }
+    pj_whole = 0;
+    r[2] = out;
+    cpu.cycles += 4 + (g ? 32 * (unsigned)g - 8 : 8);
+}
+
+/* 8003414c: the shadow of a character: a0 camera, a1 the numbers of the bones it is made of, a2 the bones, a3 the height it lies at. A
+   box around them on the ground, turned as the body is, is drawn as one textured face */
+void f_8009f278(void); void f_8001eb4c(void); void f_80021f78(void);
+void gte_project_shadow(void) {
+    uint32_t *r = cpu.r;
+    const uint32_t cam = r[4], who = r[5], bones = r[6], high = r[7], sp = r[29], ra = r[31], gp = r[28], fp = sp - 0xA0;
+    cpu.cycles += 4;
+    if (!mem_r8(gp + 0x144) || !bones) return;
+    const uint32_t body = bones + 32 * mem_r8(who + 0x14), tx = mem_r32(body + 0x14), tz = mem_r32(body + 0x1C);
+    r[29] = fp;
+    if (abs((int16_t)mem_r16(body + 0xE)) < abs((int16_t)mem_r16(body + 8))) {
+        mem_w32(fp + 0x20, (uint32_t)(int16_t)mem_r16(body + 0xC)); mem_w32(fp + 0x28, (uint32_t)(int16_t)mem_r16(body + 0x10));
+    } else {
+        mem_w32(fp + 0x20, 0u - (uint32_t)(int16_t)mem_r16(body + 6)); mem_w32(fp + 0x28, 0u - (uint32_t)(int16_t)mem_r16(body + 0xA));
+    }
+    mem_w32(fp + 0x24, 0);
+    r[4] = r[5] = fp + 0x20; r[31] = 0x800342D8u; f_8009f278();   /* to length 1 */
+    const int16_t nx = (int16_t)mem_r16(fp + 0x20), nz = (int16_t)mem_r16(fp + 0x28), m[9] = { nz, 0, (int16_t)-nx, 0, 0x1000, 0, nx, 0, nz };
+    for (uint32_t i = 0; i < 9; i++) mem_w16(fp + 0x30 + 2 * i, (uint16_t)m[i]);
+    mem_w32(fp + 0x44, tx); mem_w32(fp + 0x48, high); mem_w32(fp + 0x4C, tz);
+    int lo[3] = { 0x7FFF, 0x7FFF, 0x7FFF }, hi[3] = { -0x8000, -0x8000, -0x8000 };
+    for (uint32_t i = 0; i < 6; i++) {
+        const uint32_t b = mem_r8(who + mem_r32(0x80012FF0u + 4 * i) + 0x14), at = bones + 32 * b;
+        if (b == 0xFF) continue;
+        const int16_t v[3] = { (int16_t)(mem_r16(at + 0x14) - tx), 0, (int16_t)(mem_r16(at + 0x1C) - tz) };
+        for (int k = 0; k < 3; k++) {
+            const int w = mm_s16(((int64_t)m[3 * k] * v[0] + (int64_t)m[3 * k + 1] * v[1] + (int64_t)m[3 * k + 2] * v[2]) >> 12);
+            if (w < lo[k]) lo[k] = w;
+            if (w > hi[k]) hi[k] = w;
+        }
+        cpu.cycles += 20;
+    }
+    if (lo[2] > -128) lo[2] = -128;
+    if (hi[2] < 164) hi[2] = 164;
+    r[4] = cam; r[5] = fp + 0x30; r[31] = 0x80034524u; f_8001eb4c();   /* camera x that: the transform */
+    if (r[2]) {
+        const uint32_t at = 0x1F800000u, xy = 0x1F800080u, ring = 0x800DE3B0u;
+        uint32_t z = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            mem_w16(at + 8 * i, (uint16_t)(i & 1 ? hi[0] : lo[0])); mem_w16(at + 8 * i + 2, (uint16_t)lo[1]); mem_w16(at + 8 * i + 4, (uint16_t)(i & 2 ? lo[2] : hi[2]));
+            const uint32_t d = pj_point(at + 8 * i, xy + 4 * i);
+            if (i == 2) z = d >> 2;
+        }
+        cpu.cycles += 16;
+        mem_w32(0x1F8000A0u, z);
+        if (mem_r32(ring + 8) < mem_r32(ring) + 0x28) mem_w32(ring, mem_r32(ring + 4));
+        const uint32_t p = mem_r32(ring), tex = mem_r32(0x800C4484u) ? mem_r32(0x800C4484u) + 0xC3C : 0x800B9BA4u;
+        mem_w8(p + 3, 9); mem_w8(p + 7, 0x2E);
+        for (uint32_t i = 0; i < 3; i++) mem_w8(p + 4 + i, mem_r8(gp + 0x1E0 + i));
+        for (uint32_t i = 0; i < 4; i++) { mem_w16(p + 8 + 8 * i, mem_r16(xy + 4 * i)); mem_w16(p + 10 + 8 * i, mem_r16(xy + 4 * i + 2)); }
+        mem_w16(p + 0xC, mem_r16(tex)); mem_w16(p + 0xE, mem_r16(tex + 2));
+        mem_w16(p + 0x14, mem_r16(tex + 4)); mem_w16(p + 0x16, mem_r16(tex + 6) | 0x40);
+        mem_w16(p + 0x1C, mem_r16(tex + 8)); mem_w16(p + 0x24, mem_r16(tex + 10));
+        r[4] = (z >> 3) + 1; r[5] = p; r[31] = 0x80034754u; f_80021f78();
+        mem_w32(ring, mem_r32(ring) + 0x28);
+    }
+    r[29] = sp; r[31] = ra;
+}
+
+/* 8008a954: pickup sprites: a0 the camera's place, a1 camera, a2 the picture (+4 width, +6 height). 32 bytes each: place, angle, kind, half
+   width and height, colour, texture. Returns how many are in the picture */
+void f_8009f6f8(void); void f_8009f0a8(void); void f_8009efd8(void); void f_8001e0f4(void); void f_8009fc98(void); void f_8009fcc8(void); void f_8002390c(void);
+void gte_project_sprites(void) {
+    static int exact = -1;
+    if (exact < 0) { const char *e = getenv("RUGRATS_EXACTSPRITE"); exact = e ? atoi(e) != 0 : 1; }
+    uint32_t *r = cpu.r;
+    const uint32_t from = r[4], cam = r[5], pic = r[6], sp = r[29], ra = r[31], gp = r[28], fp = sp - 0x90;
+    const int lx = (int16_t)mem_r16(pic + 4) * 167 >> 7, ly = (int16_t)mem_r16(pic + 6) * 167 >> 7;
+    const uint32_t list = mem_r32(gp + 0x720), v = 0x1F800000u, o = 0x1F800060u;
+    const int n = (int32_t)mem_r32(gp + 0xEA0);
+    const uint32_t at[3] = { mem_r32(from), mem_r32(from + 4), mem_r32(from + 8) };
+    uint32_t shown = 0;
+    r[29] = fp;
+    cpu.cycles += 4;
+    for (int k = 0; k < n; k++) {
+        const uint32_t e = list + 32 * (uint32_t)k, m = fp + 0x28;
+        if (k) RT_POLL(0x8008AA40u);
+        int32_t d[3];
+        for (uint32_t i = 0; i < 3; i++) { d[i] = (int32_t)(mem_r32(e + 4 * i) - at[i]); mem_w32(fp + 0x18 + 4 * i, (uint32_t)d[i]); }
+        r[4] = cam + 0x20; r[5] = r[6] = fp + 0x18; r[31] = 0x8008AA88u; f_8009f6f8();
+        if ((int16_t)mem_r16(fp + 0x22)) continue;   /* behind, or too far */
+        r[4] = mem_r32(e + 12); r[31] = 0x8008AAA4u; f_8009f0a8();
+        const int16_t c = (int16_t)r[2];
+        r[4] = mem_r32(e + 12); r[31] = 0x8008AAB0u; f_8009efd8();
+        const int16_t s = (int16_t)r[2], rot[9] = { c, (int16_t)-s, 0, s, c, 0, 0, 0, 0x1000 };
+        for (uint32_t i = 0; i < 9; i++) mem_w16(m + 2 * i, (uint16_t)rot[i]);
+        for (uint32_t i = 0; i < 3; i++) mem_w32(m + 0x14 + 4 * i, mem_r32(fp + 0x18 + 4 * i));
+        r[4] = r[5] = m; r[31] = 0x8008AAECu; f_8001e0f4();   /* to the picture's proportions */
+        r[4] = m; r[31] = 0x8008AAF4u; f_8009fc98();
+        r[4] = m; r[31] = 0x8008AAFCu; f_8009fcc8();
+        if (exact) {   /* the same without cutting to whole units */
+            double R[9], t[3];
+            const double by[3] = { (int16_t)mem_r16(0x800C4A14u) / 320.0, (int16_t)mem_r16(0x800C4A16u) / 240.0, 1 };
+            for (uint32_t i = 0; i < 3; i++) {
+                t[i] = 0;
+                for (uint32_t j = 0; j < 3; j++) { R[3 * i + j] = rot[3 * i + j] * by[i]; t[i] += (double)(int16_t)mem_r16(cam + 0x20 + 6 * i + 2 * j) * d[j] / 4096; }
+            }
+            gte_exact(R, t);
+        }
+        const int16_t w = (int16_t)mem_r16(e + 0x14), h = (int16_t)mem_r16(e + 0x16);
+        const uint32_t kind = mem_r32(e + 0x10), tex = mem_r32(e + 0x1C);
+        /* corners, then (big ones, drawn in four) the middles of the sides and the middle */
+        const int16_t q[9][2] = { { (int16_t)-w, (int16_t)-h }, { w, (int16_t)-h }, { (int16_t)-w, h }, { w, h }, { 0, (int16_t)-h }, { (int16_t)-w, 0 }, { w, 0 }, { 0, h }, { 0, 0 } };
+        uint32_t z = 0; int in = 0;
+        const uint32_t np = kind & 0x08000000u ? 9 : 4;
+        for (uint32_t i = 0; i < np; i++) {
+            if (i == 3 && !in) break;
+            mem_w16(v + 8 * i, (uint16_t)q[i][0]); mem_w16(v + 8 * i + 2, (uint16_t)q[i][1]); mem_w16(v + 8 * i + 4, 0);
+            const uint32_t dz = pj_point(v + 8 * i, o + 8 * i) >> 2;
+            if (!i) z = dz;
+            mem_w32(o + 8 * i + 4, z);
+            const uint32_t xy = mem_r32(o + 8 * i);
+            if (i < 3 && abs((int16_t)xy) < lx && abs((int16_t)(xy >> 16)) < ly) in = 1;
+        }
+        cpu.cycles += 8;
+        if (!in) continue;
+        cpu.cycles += np == 9 ? 16 : 8;
+        shown++;
+        for (uint32_t i = 0; i < (np == 9 ? 4u : 1u); i++) {
+            r[4] = kind; r[5] = np == 9 ? 0x800B6D98u + 4 * i : 0x800C3F44u; r[6] = o; r[7] = 0x800C3F44u;
+            mem_w32(fp + 0x10, e + 0x18); mem_w32(fp + 0x14, tex);
+            r[31] = np == 4 || i == 3 ? 0x8008AEC4u : 0x8008ADFCu + 40 * i;
+            f_8002390c();
+        }
+    }
+    r[2] = shown; r[29] = sp; r[31] = ra;
+}

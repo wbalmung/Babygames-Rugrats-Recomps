@@ -312,6 +312,20 @@ static void ws_init(void) {
 }
 
 /* ---- operations ----------------------------------------------------- */
+/* "Near only" sub-pixel positions: up to this depth (see rtp) */
+static int subpx_zmax(void) {
+    static int zmax = -1;
+    if (zmax < 0) { const char *e = getenv("RUGRATS_SUBPXZ"); zmax = e ? atoi(e) : 16000; }
+    return zmax;
+}
+static void model_oid(void) {   /* model id (object sort fix): one model = one rotation + translation */
+    uint32_t h = (uint32_t)TR[0] * 73856093u ^ (uint32_t)TR[1] * 19349663u ^ (uint32_t)TR[2] * 83492791u;
+    for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) h = h * 31u + (uint32_t)(uint16_t)RT[a][b];
+    h = 1 + (h ^ h >> 16) % 4090u;
+    if (h == OID_FLASH || h == OID_BACKID || h == OID_DECOR) h = 1;   /* reserved (hooks.c flash_sort, gpu.c back_store, hooks.c decor[]) */
+    subpx_cur_oid = (gte_oid_fixed ? gte_oid_fixed : h) | gte_oid_bits;   /* fixed: one id for
+                                                                               every bone of a posed parent (hooks.c, 4092..4095) or Stu's crate (4091); hashed ids stay below */
+}
 unsigned fp_rtp;   /* RUGRATS_FRAMEPROF: projections this present (host_win32.c) */
 static void rtp(int i, int last) {
     fp_rtp++;
@@ -362,8 +376,7 @@ static void rtp(int i, int last) {
        meshes meeting in the distance can be up to a pixel apart; the integer snap puts them on the same pixel,
        exact positions open a seam (mini golf: water showing under the far wall, 2026-11-07). Wobble is most
        visible up close, which keeps the sub-pixel positions. RUGRATS_SUBPXZ=<SZ> overrides the limit. */
-    static int zmax = -1;
-    if (zmax < 0) { const char *e = getenv("RUGRATS_SUBPXZ"); zmax = e ? atoi(e) : 16000; }
+    const int zmax = subpx_zmax();
     int precise = opt.subpixel && sf && z > 0 && (opt.subpixel == 2 || !zmax || SZ[3] < zmax) && (uint32_t)H < (uint32_t)SZ[3] * 2 &&
                   x >= -(0x8000LL << 12) && x < (0x8000LL << 12) && y >= -(0x8000LL << 12) && y < (0x8000LL << 12) &&
                   sx >= -0x400 && sx <= 0x3FF && sy >= -0x400 && sy <= 0x3FF;
@@ -383,14 +396,7 @@ static void rtp(int i, int last) {
              sx >= -0x400 && sx <= 0x3FF && sy >= -0x400 && sy <= 0x3FF;
     if (sx < -0x400) { FLAG |= 1u << 14; sx = -0x400; } else if (sx > 0x3FF) { FLAG |= 1u << 14; sx = 0x3FF; }
     if (sy < -0x400) { FLAG |= 1u << 13; sy = -0x400; } else if (sy > 0x3FF) { FLAG |= 1u << 13; sy = 0x3FF; }
-    if (dv && gte_dcls == DCLS_OBJ) {   /* model id (object sort fix): one model = one rotation + translation */
-        uint32_t h = (uint32_t)TR[0] * 73856093u ^ (uint32_t)TR[1] * 19349663u ^ (uint32_t)TR[2] * 83492791u;
-        for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) h = h * 31u + (uint32_t)(uint16_t)RT[a][b];
-        h = 1 + (h ^ h >> 16) % 4090u;
-        if (h == OID_FLASH || h == OID_BACKID || h == OID_DECOR) h = 1;   /* reserved (hooks.c flash_sort, gpu.c back_store, hooks.c decor[]) */
-        subpx_cur_oid = (gte_oid_fixed ? gte_oid_fixed : h) | gte_oid_bits;   /* fixed: one id for
-                                                                                   every bone of a posed parent (hooks.c, 4092..4095) or Stu's crate (4091); hashed ids stay below */
-    }
+    if (dv && gte_dcls == DCLS_OBJ) model_oid();
     if (precise || dv)
         subpx_put(((uint32_t)(uint16_t)sy << 16) | (uint16_t)sx, precise, (int)floor(fxp * 256.0 + 0.5),
                   (int)floor(fyp * 256.0 + 0.5), dv ? (float)(4096.0 * 4096.0 / (double)z) : -1.0f, dv ? gte_dcls : 0);
@@ -628,6 +634,7 @@ void gte_op(uint32_t op) {
 }
 
 #include "matmath.h"
+#include "project.h"
 
 /* ---- save state (savestate.c) ---------------------------------------- */
 #include "savestate.h"
