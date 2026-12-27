@@ -35,6 +35,8 @@ static const uint8_t zigzag[64] = {
 };
 static uint8_t zagzig[64];
 
+#include "movie.h"
+
 /* ---- RLE reader over the input halfwords ---- */
 static uint32_t rd_pos, rd_end;     /* in halfwords */
 static int rd_more(void) { return rd_pos < rd_end; }
@@ -48,7 +50,7 @@ static uint16_t rd_next(void) {
 static int sx10(uint32_t v) { v &= 0x3FF; return (v & 0x200) ? (int)v - 0x400 : (int)v; }
 
 /* returns 0 when no data is left (no block started) */
-static int decode_block(int16_t blk[64], const uint8_t *qt) {
+static int decode_block(int16_t blk[64], const uint8_t *qt, int mv) {   /* mv: also for movie.h, block number, -1 no */
     int32_t tmp[64];
     memset(tmp, 0, sizeof tmp);
     uint16_t n;
@@ -71,6 +73,7 @@ static int decode_block(int16_t blk[64], const uint8_t *qt) {
         if (k > 63) break;
         val = (sx10(n) * qt[k] * q + 4) / 8;
     }
+    if (mv >= 0) mv_block(mv, tmp);
     /* two-pass IDCT; each pass transposes (psx-spx real_idct_core) */
     int32_t t2[64];
     int32_t *src = tmp, *dst = t2;
@@ -101,12 +104,15 @@ static int clamp8s(int v) { return v < -128 ? -128 : v > 127 ? 127 : v; }
 
 static void decode_color(int depth, int sign, int bit15) {
     int16_t cr[64], cb[64], y[4][64];
+    const int mv = depth == 2 && mv_on();
+    mv_begin();
     for (;;) {
-        if (!decode_block(cr, m.iq_uv)) break;
-        if (!decode_block(cb, m.iq_uv)) break;
+        if (!decode_block(cr, m.iq_uv, mv ? 0 : -1)) break;
+        if (!decode_block(cb, m.iq_uv, mv ? 1 : -1)) break;
         int ok = 1;
-        for (int b = 0; b < 4 && ok; b++) ok = decode_block(y[b], m.iq_y);
+        for (int b = 0; b < 4 && ok; b++) ok = decode_block(y[b], m.iq_y, mv ? 2 + b : -1);
         if (!ok) break;
+        if (mv && mv_nmb < MV_MB) { mv_nmb++; mv_fresh = 1; }
         uint8_t rgb[16 * 16 * 3];
         for (int py = 0; py < 16; py++)
             for (int px = 0; px < 16; px++) {
@@ -137,7 +143,7 @@ static void decode_color(int depth, int sign, int bit15) {
 
 static void decode_mono(int depth, int sign) {
     int16_t yb[64];
-    while (decode_block(yb, m.iq_y)) {
+    while (decode_block(yb, m.iq_y, -1)) {
         uint8_t v[64];
         for (int i = 0; i < 64; i++) v[i] = (uint8_t)(sign ? yb[i] : (yb[i] ^ 0x80));
         if (depth == 1) {
@@ -221,6 +227,7 @@ uint32_t mdec_read(uint32_t off) {
 #include "savestate.h"
 void mdec_state(StateIO *st) {
     st_prefix(st, "mdec");
+    if (st_loading(st)) { mv_begin(); movie_drop(0, 0, 1023, 511); }
     ST(st, m.cmd); ST(st, m.need); ST(st, m.nin); ST(st, m.in); ST(st, m.ctrl); ST(st, m.iq_y); ST(st, m.iq_uv);
     ST(st, m.scale); ST(st, m.block);
     /* only the unread part of the output ring */

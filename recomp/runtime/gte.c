@@ -269,8 +269,20 @@ int gte_near_sort;   /* 1 = SZ at 1/4 (screen position unchanged), so the game s
 void gte_proj_params(double *ox, double *oy, double *h, double *w) {   /* SX = h * w * X / Z + ox, SY = h * Y / Z + oy */
     *ox = OFX / 65536.0; *oy = OFY / 65536.0; *h = H ? H : 1; *w = opt.widescreen ? (double)ws_num / (double)ws_den : 1.0;
 }
+/* The transform just worked out by the game, without its rounding (whole units, 1/4096; hooks.c exact_mat). It holds as long as the
+   GTE still has the numbers that belong to it. r: 1.0 = 4096. Refused (0) when it is not the same transform */
+static struct { double r[9], t[3]; int16_t RT[3][3]; int32_t TR[3]; int ok; } XM;
+int gte_exact(const double r[9], const double t[3]) {
+    XM.ok = 0;
+    for (int i = 0; i < 9; i++) if (fabs(r[i] - RT[i / 3][i % 3]) > 4) return 0;
+    for (int i = 0; i < 3; i++) if (fabs(t[i] - TR[i]) > 8) return 0;
+    memcpy(XM.r, r, sizeof XM.r); memcpy(XM.t, t, sizeof XM.t); memcpy(XM.RT, RT, sizeof RT); memcpy(XM.TR, TR, sizeof TR);
+    return XM.ok = 1;
+}
+static int xm_on(void) { return XM.ok && !memcmp(XM.TR, TR, sizeof TR) && !memcmp(XM.RT, RT, sizeof RT); }
 /* current rotation (rows, 1.0 = 4096) and translation: camera = r * v / 4096 + t (hooks.c occlusion boxes) */
 void gte_cam(double r[9], double t[3]) {
+    if (xm_on()) { memcpy(r, XM.r, sizeof XM.r); memcpy(t, XM.t, sizeof XM.t); return; }
     for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) r[i * 3 + j] = RT[i][j]; t[i] = TR[i]; }
 }
 /* camera-space point of SXY entry s (0..2) when known (tags / RTPS), for hooks.c near faces */
@@ -397,6 +409,7 @@ static void rtp(int i, int last) {
     SXZ[2] = z > 0 ? (float)(4096.0 * 4096.0 / (double)z) : -1.0f;
     memcpy(SXP[0], SXP[1], sizeof SXP[0]); memcpy(SXP[1], SXP[2], sizeof SXP[1]); SXPK[0] = SXPK[1]; SXPK[1] = SXPK[2];
     SXP[2][0] = (float)(x / 4096.0); SXP[2][1] = (float)(y / 4096.0); SXP[2][2] = (float)(z / 4096.0); SXPK[2] = (uint8_t)sf;
+    if (sf && xm_on()) for (int k = 0; k < 3; k++) SXP[2][k] = (float)((XM.r[3 * k] * V[i].x + XM.r[3 * k + 1] * V[i].y + XM.r[3 * k + 2] * V[i].z) / 4096 + XM.t[k]);
     SXF[2][0] = (int16_t)(precise ? (int)floor(fxp * 256.0 + 0.5) : 0);
     SXF[2][1] = (int16_t)(precise ? (int)floor(fyp * 256.0 + 0.5) : 0);
     if (last) {

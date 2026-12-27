@@ -419,6 +419,8 @@ void widescreen_toggle(void) {
     else opt.widescreen = last;
 }
 
+void gpu_native_part(int x, int y, int w, int h);
+void movie_show(uint32_t *fb, int x, int y, int w, int h);   /* movie.h */
 void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
     int x, y, w, h, is24, off;
     gpu_display(&x, &y, &w, &h, &is24, &off);
@@ -458,6 +460,7 @@ void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
         }
         return;
     }
+    if (is24) gpu_native_part(x, y, w * 3 / 2, h);
     *fb_w = w; *fb_h = h;
     for (int yy = 0; yy < h; yy++) {
         uint32_t *d = fb + yy * w;
@@ -473,4 +476,5 @@ void host_frame_rgb32(uint32_t **fbp, size_t *cap, int *fb_w, int *fb_h) {
             }
         }
     }
+    if (is24) movie_show(fb, x, y, w, h);
 }

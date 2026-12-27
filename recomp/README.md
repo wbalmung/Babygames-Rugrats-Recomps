@@ -401,7 +401,10 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   pickup sprites are tested against that depth. Props and characters are drawn the same way (every character part is a
   rigid model), with their see-through faces (sorted back to front), and so are shadows, pickup sprites, particles and the
   sky, the posed parents in the hub and the heads on Mini-Golf's player screen. So are
-  text, the HUD, menus and fades. The game still picks what is drawn.
+  text, the HUD, menus and fades. The game still picks what is drawn. Positions come from exact matrices
+  instead of the PS1's whole numbers (`RUGRATS_EXACTMAT=0` = old), room pieces are tested against the view without the
+  GTE (`RUGRATS_NATIVEBOX=0` = old), and movies are decoded into pictures of their own with smooth colour
+  (`RUGRATS_NATIVEMOVIE=0` = old).
   Textures are worked out once, palette included, into a texture array of our own (`runtime/texstore.h`; `RUGRATS_NATIVETEX=0` = read them
   from the copy of the PS1's video memory, `RUGRATS_NATIVETEXLOG=1`), again only when the game changes them; that copy is only sent to the GPU
   for what shows video memory itself (movies) or was just drawn. Texture packs work on all of it. At the camera the game's own rules decide which faces of a prop are left out

@@ -5942,14 +5942,55 @@ int rt_hook_8003205c(void) {
    the camera plane: draw, else the squeezed circle vs the rect). Objects in front of the lens keep the near cull.
    The multi-part draw 8003205c (ra 80032284) keeps the z for sorting and is left alone.
    RUGRATS_NEARSIDE=0 = off, RUGRATS_NEARLOG=1 logs every near-culled object (and whether it was let through). */
+/* Native renderer: the transform the game just worked out on the GTE (camera a0, object matrix a1; a room: its origin a1), once
+   more without rounding. The GTE rounds each part of a character, each prop and each room to whole units on its own, more
+   beyond 32767 units, where the game halves the distance first. Nearby that is up to 2 pixels at 9x: parts shift against each
+   other as the camera moves. RUGRATS_EXACTMAT=0 = the rounded one, RUGRATS_EXACTMATLOG=1 = refusals. */
+int gte_exact(const double r[9], const double t[3]);
+static void exact_mat(uint32_t cam, uint32_t m, int room, const double pos[3]) {
+    static int on = -1, lg;
+    if (on < 0) { const char *e = getenv("RUGRATS_EXACTMAT"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_EXACTMATLOG") != NULL; }
+    if (!on || !opt.native_rooms) return;
+    double c[9], d[3], r[9], t[3];
+    for (int i = 0; i < 9; i++) c[i] = (int16_t)mem_r16(cam + 0x20 + 2 * (uint32_t)i);
+    for (int i = 0; i < 3; i++) d[i] = pos[i] - (int32_t)mem_r32(cam + 0x14 + 4 * (uint32_t)i);
+    for (int i = 0; i < 3; i++) {
+        t[i] = (c[3 * i] * d[0] + c[3 * i + 1] * d[1] + c[3 * i + 2] * d[2]) / 4096;
+        for (int j = 0; j < 3; j++) {
+            if (room) { r[3 * i + j] = c[3 * i + j]; continue; }
+            r[3 * i + j] = 0;
+            for (int k = 0; k < 3; k++) r[3 * i + j] += c[3 * i + k] * (int16_t)mem_r16(m + 2 * (uint32_t)(3 * j + k)) / 4096;
+        }
+    }
+    if (!gte_exact(r, t) && lg) {
+        double R[9], T[3]; gte_cam(R, T);
+        rt_logf("f%u exact matrix refused: ra %08x cam %08x m %08x, %.1f %.1f %.1f against %.0f %.0f %.0f, r %.1f %.1f %.1f / %.0f %.0f %.0f\n", present_count, cpu.r[31], cam, m,
+                t[0], t[1], t[2], T[0], T[1], T[2], r[0], r[4], r[8], R[0], R[4], R[8]);
+    }
+}
+static void exact_pos(uint32_t at, double pos[3]) { for (int i = 0; i < 3; i++) pos[i] = at ? (int32_t)mem_r32(at + 4 * (uint32_t)i) : 0; }
+void f_8001f0ac(void);
+int rt_hook_8001f0ac(void) {
+    static int in;
+    if (in || !opt.native_rooms) return 0;
+    const uint32_t cam = cpu.r[4], at = cpu.r[5];
+    double pos[3];
+    exact_pos(at, pos);
+    in = 1; f_8001f0ac(); in = 0;
+    exact_mat(cam, 0, 1, pos);
+    return 1;
+}
 void f_8001eb4c(void);
 int rt_hook_8001eb4c(void) {
     static int in, lg = -1, on = -1;
     if (in) return 0;
     if (lg < 0) lg = getenv("RUGRATS_NEARLOG") != NULL;
     if (on < 0) { const char *e = getenv("RUGRATS_NEARSIDE"); on = e ? atoi(e) != 0 : 1; }
-    const uint32_t ra = cpu.r[31], obj = cpu.r[16];
+    const uint32_t ra = cpu.r[31], obj = cpu.r[16], cam = cpu.r[4], mat = cpu.r[5];
+    double pos[3];
+    exact_pos(mat + 0x14, pos);
     in = 1; f_8001eb4c(); in = 0;
+    exact_mat(cam, mat, 0, pos);
     if (ra == 0x80032284u && fp_body) {   /* first person: a near part of the player is skipped, not the rest of the body */
         const int32_t z = (int32_t)cpu.r[2], nearz = (int32_t)mem_r32(cpu.r[29] + 0x50u);
         fp_skip_mesh = 0;
@@ -5984,12 +6025,40 @@ int rt_hook_8001eb4c(void) {
    the GTE (SXY to scratch 0x1F800100.., SZ to 0x1F800180..), returns 0 when every SZ is 0 or every SZ > 65000,
    else outcodes each corner against the rect and culls when all share a side. */
 void f_80032cf4(void);
+/* The same without the GTE (native renderer): out when all 8 corners are behind the camera, past 65000 or beyond one side of
+   the rect. By planes (x * h - side * z), so corners behind the camera count right too. RUGRATS_NATIVEBOX=0 = the game's,
+   2 = both, logging where the game's says out and this one in, or the other way round */
+static int box_seen(uint32_t box, uint32_t rect) {
+    double ox, oy, h, w, r[9], t[3], lo[3], hi[3];
+    gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
+    for (uint32_t i = 0; i < 3; i++) { lo[i] = (int16_t)mem_r16(box + 2 * i); hi[i] = (int16_t)mem_r16(box + 8 + 2 * i); }
+    const double x0 = (int16_t)mem_r16(rect) - ox, y0 = (int16_t)mem_r16(rect + 2) - oy, x1 = x0 + (int16_t)mem_r16(rect + 4) + 1, y1 = y0 + (int16_t)mem_r16(rect + 6) + 1;
+    int out = 63;
+    for (int k = 0; k < 8 && out; k++) {
+        const double v[3] = { k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2] };
+        double p[3];
+        for (int i = 0; i < 3; i++) p[i] = (r[3 * i] * v[0] + r[3 * i + 1] * v[1] + r[3 * i + 2] * v[2]) / 4096 + t[i];
+        const double x = p[0] * h * w, y = p[1] * h, z = p[2];
+        out &= (z < 1 ? 1 : 0) | (z > 65000 ? 2 : 0) | (x < x0 * z ? 4 : 0) | (x > x1 * z ? 8 : 0) | (y < y0 * z ? 16 : 0) | (y > y1 * z ? 32 : 0);
+    }
+    return !out;
+}
 int rt_hook_80032cf4(void) {
     static int in, lg = -1;
     if (in) return 0;
     if (lg < 0) lg = getenv("RUGRATS_CHUNKLOG") != NULL;
     const uint32_t box = cpu.r[4], rect = cpu.r[5], ra = cpu.r[31];
-    in = 1; f_80032cf4(); in = 0;
+    static int own = -1;
+    if (own < 0) { const char *e = getenv("RUGRATS_NATIVEBOX"); own = e ? atoi(e) : 1; }
+    if (own == 1 && opt.native_rooms && !lg) cpu.r[2] = (uint32_t)box_seen(box, rect);
+    else {
+        in = 1; f_80032cf4(); in = 0;
+        if (own == 2 && opt.native_rooms) {
+            const int s = box_seen(box, rect);
+            if (s != (cpu.r[2] != 0)) rt_logf("f%u box %08x ra %08x: game %d, native %d\n", present_count, box, ra, (int)cpu.r[2], s);
+            cpu.r[2] = (uint32_t)s;
+        }
+    }
     /* Occlusion (2026-11-16, see occl_box): a chunk that passed goes to the GPU as an occlusion query of its box
        (the GTE holds the room's matrix here); once the answers say it is behind nearer room walls it is skipped.
        Levels of the gap table only (where the low-wall rule draws many rooms the PS1 never did).

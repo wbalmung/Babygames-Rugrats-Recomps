@@ -35,6 +35,7 @@ HOOKS = {
     0x8002e67c: "draw a text object ([text] mods: keep longer texts on the screen and off the button icons)",
     0x80031834: "object visibility test (native; widescreen: squeeze the CPU-projected centre/radius)",
     0x8001eb4c: "object camera matrix, returns its camera z (object draws: widescreen near-cull relaxed for the side bands)",
+    0x8001f0ac: "room camera matrix (native renderer: the exact one beside it)",
     0x80032cf4: "room geometry chunk visibility test (bbox corners through the GTE vs rect): RUGRATS_CHUNKLOG debug log",
     0x800102dc: "mesh quad face setup (t9 > 0 = draw): faces of near-cull-passed objects with a corner at the lens are skipped",
     0x80010000: "model draw (a0 = model): back-to-back double-sided panels (signs) drawn one-sided (pair cull)",

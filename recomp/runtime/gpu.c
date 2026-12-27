@@ -3882,6 +3882,9 @@ static void exec_rect(uint32_t *f) {
     rect(x, y, w, h, r, gg, b, tex, semi_on, raw, u, v, clutx, cluty);
 }
 
+void movie_drop(int x0, int y0, int x1, int y1);   /* movie.h */
+int movie_strip(int x, int y, int w, int h);
+static int xfer_movie; /* a strip of a movie frame the decoder shows itself: not stored */
 static void exec_fill(uint32_t *f) {
     uint16_t c = rgb15(f[0] & 255, (f[0] >> 8) & 255, (f[0] >> 16) & 255, 0, 0, 0);
     int x = f[1] & 0x3F0, y = (f[1] >> 16) & 0x1FF;
@@ -3891,6 +3894,7 @@ static void exec_fill(uint32_t *f) {
         const uint32_t nc = hooks_gap_fill(f[0] & 0xFFFFFF);
         if (nc != (f[0] & 0xFFFFFF)) c = rgb15(nc & 255, (nc >> 8) & 255, (nc >> 16) & 255, 0, 0, 0);
     }
+    movie_drop(x, y, x + w - 1, y + h - 1);
     if (hw_s) hw_guard(x, y, x + w - 1, y + h - 1);
     /* native renderer: the picture's clear happens on the GPU only, but for the spots whose native copy is kept (hot_r) */
     const int gpu_only = w >= 256 && h >= 200 && x + w <= 1024 && y + h <= 512 && gpu_pic_on() && native_mode() == 2;
@@ -3921,6 +3925,7 @@ static void exec_copy(uint32_t *f) {
     int sx = f[1] & 1023, sy = (f[1] >> 16) & 511, dx = f[2] & 1023, dy = (f[2] >> 16) & 511;
     int w = ((f[3] - 1) & 1023) + 1, h = (((f[3] >> 16) - 1) & 511) + 1;
     if (dx + w > 1024 || dy + h > 512) late_dirty = 1; else late_touch(dx, dy, dx + w - 1, dy + h - 1);
+    movie_drop(dx, dy, dx + w - 1, dy + h - 1);
     nl_read(sx, sy, sx + w - 1, sy + h - 1, 2); /* GPU-only source pixels: copy them back first */
     if (hw_s) hw_copy(sx, sy, dx, dy, w, h); /* flushes queued draws first, then copies on the GPU */
     { void tex_copy(int, int, int, int, int, int); tex_copy(sx, sy, dx, dy, w, h); }   /* texpack.c */
@@ -4014,6 +4019,9 @@ static void exec(uint32_t *f, int n) {
                 unsigned hooks_frame(void);
                 if (fl && g.xh >= 200) rt_logf("upload vbl %u x %d w %d disp %d cyc %u\n", hooks_frame(), g.xx, g.xw, g.disp_x, (unsigned)cpu.cycles);
             }
+            xfer_movie = movie_strip(g.xx, g.xy, g.xw, g.xh);
+            if (xfer_movie) break;
+            movie_drop(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1);
             gpu_hr_sync(); /* CPU->VRAM upload follows */
             if (hw_s) hw_guard(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1);
             nl_set(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1, 0);
@@ -4032,6 +4040,10 @@ static void exec(uint32_t *f, int n) {
 
 static int xfer_new;   /* this upload changed a pixel: the eye pictures (80075304) are sent again every frame, blink or not */
 static void xfer_pixel_in(uint16_t p) {
+    if (xfer_movie) {
+        if (++g.xcx >= g.xw) { g.xcx = 0; if (++g.xcy >= g.xh) g.xfer = xfer_movie = 0; }
+        return;
+    }
     int x = (g.xx + g.xcx) & 1023, y = (g.xy + g.xcy) & 511;
     uint16_t *d = &vram[y * 1024 + x];
     const uint16_t was = *d;
@@ -4265,6 +4277,9 @@ void gpu_vblank(void) {
         memset(subpx_hist, 0, sizeof subpx_hist);
     }
 }
+
+/* a 24-bit picture is about to be read from vram[]: what only the GPU has of it (the native renderer's clears) first */
+void gpu_native_part(int x, int y, int w, int h) { if (x + w <= 1024 && y + h <= 512) nl_read(x, y, x + w - 1, y + h - 1, 3); }
 
 /* display info for the host */
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off) {
