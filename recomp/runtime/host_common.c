@@ -184,7 +184,9 @@ void config_load(void) {
     opt.internal = ini_int("video", "internal", 2);
     opt.subpixel = ini_int("video", "subpixel", 2); /* 0 off, 1 near only, 2 on (default) */
     if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2;
-    opt.renderer = ini_int("video", "renderer", 1) != 0;
+    opt.renderer_row = ini_int("video", "renderer", 1);   /* 0 CPU, 1 GPU (default), 2 GPU (native): D3D11 only, 1 elsewhere */
+    if (opt.renderer_row < 0 || opt.renderer_row > 2) opt.renderer_row = 1;
+    opt.renderer = opt.renderer_row != 0;
     opt.late_present = ini_int("video", "overlap", 0) != 0;
     opt.analog_move = ini_int("input", "analog_move", 1) != 0;
     opt.p2_input = ini_int("input", "player2", 0);
@@ -262,7 +264,7 @@ void config_load(void) {
 #endif
     }
     opt.perspective = ini_int("video", "perspective", 1) != 0;
-    opt.native_rooms = ini_int("video", "native_rooms", 0) != 0;
+    opt.native_rooms = opt.renderer_row == 2;
     opt.dither = ini_int("video", "dither", 1);
     if (opt.dither < 0 || opt.dither > 2) opt.dither = 1;
     opt.scale = ini_int("video", "scale", 3);
@@ -329,7 +331,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_STEP"))) opt.fixed_timestep = atoi(e);
     if ((e = getenv("RUGRATS_RES"))) opt.internal = atoi(e);
     if ((e = getenv("RUGRATS_SUBPX"))) { opt.subpixel = atoi(e); if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2; }
-    if ((e = getenv("RUGRATS_RENDERER"))) opt.renderer = atoi(e) != 0;
+    if ((e = getenv("RUGRATS_RENDERER"))) { opt.renderer = atoi(e) != 0; opt.native_rooms = atoi(e) == 2; }
     if ((e = getenv("RUGRATS_WIDECULL"))) opt.widecull = atoi(e) != 0;
     if ((e = getenv("RUGRATS_STRETCH2D"))) opt.stretch2d = atoi(e) != 0;
     if ((e = getenv("RUGRATS_RENDERFIXES"))) opt.render_fixes = opt.depthfix = opt.dupfix = opt.objsort = atoi(e) != 0;
@@ -341,6 +343,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
     if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
     if ((e = getenv("RUGRATS_NATIVEROOMS"))) opt.native_rooms = atoi(e) != 0;
+    opt.renderer_row = !opt.renderer ? 0 : opt.native_rooms ? 2 : 1;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
     if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }

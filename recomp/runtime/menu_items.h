@@ -136,8 +136,14 @@ static MenuItem menu_items[] = {
       "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync.", T_DISPLAY },
     { "Internal resolution", MI_CHOICE, &opt.internal, v_res, 9, NULL, NULL, show_res, "video", "internal", ap_res,
       "Sharper 3D and 2D. 4x is about 1080p, 6x 1440p, 9x 4K (2160 lines). Cheap on the GPU renderer; CPU renderer: above 4x needs a strong CPU.", T_VIDEO },
+#if defined PLAT_D3D11 && !defined GAME_STUDIO   /* native: Reptar's models, D3D11 only */
+    { "Renderer", MI_CHOICE, &opt.renderer_row, v_rcam, 3, rend_names, NULL, NULL, "video", "renderer", ap_renderer,
+      "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and "
+      "characters itself; much faster, needs Renderer Fixes. Also F4. CPU: old path.", T_VIDEO },
+#else
     { "Renderer", MI_CHOICE, &opt.renderer, v_bool, 2, rend_names, NULL, NULL, "video", "renderer", ap_res,
       "GPU: the graphics card draws the picture (fast at any resolution, 1x too). CPU: drawn on the processor (old path).", T_VIDEO },
+#endif
     { "FPS counter", MI_CHOICE, &show_fps, v_bool, 2, off_on, NULL, NULL, "video", "fps_counter", NULL,
       "Shows the frames per second actually displayed, top-right. Keyboard: F3.", T_VIDEO },
     { "Filter", MI_CHOICE, &opt.smooth, v_bool, 2, filt_names, NULL, NULL, "video", "smooth", NULL,

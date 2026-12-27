@@ -270,8 +270,9 @@ SETTINGS = [
      "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync."),
     ("Video", "Internal resolution", "video", "internal", 2, list(range(1, 10)), _res,
      "Sharper 3D and 2D. 4x is about 1080p, 6x 1440p, 9x 4K. Cheap on the GPU renderer; CPU renderer: above 4x needs a strong CPU."),
-    ("Video", "Renderer", "video", "renderer", 1, BOOL, ["CPU", "GPU (D3D11)"],
-     "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the processor (old path)."),
+    ("Video", "Renderer", "video", "renderer", 1, [0, 1, 2], ["CPU", "GPU (legacy)", "GPU (native)"],
+     "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and "
+     "characters itself; much faster, needs Renderer Fixes. In game: F4. CPU: old path."),
     ("Video", "FPS counter", "video", "fps_counter", 0, BOOL, OFF_ON, "Shows the frames per second, top-right. In game: F3."),
     ("Video", "Filter", "video", "smooth", 0, BOOL, ["Sharp", "Smooth"],
      "Sharp keeps the original pixels. Smooth blurs them when scaled up."),
@@ -425,6 +426,12 @@ class DiscInfo:
         self.name, self.sha1, self.boot, self.size = name, sha1, boot, size
 
 
+def two_renderers(rows, gpu):
+    """the Renderer row where there is no native one: Studio Tour, and the Linux version"""
+    return [(*r[:5], BOOL, ["CPU", gpu], "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the "
+             "processor (old path).") if (r[2], r[3]) == ("video", "renderer") else r for r in rows]
+
+
 class GameInfo:
     """Names of a game's files, its install folder and launcher.json keys, its discs, and which parts of the page it
     has. Reptar keeps every name the launcher had before Studio Tour came (rugrats.ini, "install_dir", ...)."""
@@ -438,6 +445,8 @@ class GameInfo:
         rl = relabel or {}
         self.settings = [(r[0], *rl[(r[2], r[3])][:1], *r[2:7], *rl[(r[2], r[3])][1:]) if (r[2], r[3]) in rl else r
                          for r in SETTINGS if (r[2], r[3]) not in hidden]
+        if gid != "reptar":
+            self.settings = two_renderers(self.settings, "GPU (D3D11)")
         self.tabs = [t for t in TABS if any(r[0] == t for r in self.settings)]
 
     def cfg(self, key):

@@ -4295,8 +4295,8 @@ void f_8003205c(void);
    depth buffer, and objects are then tested against the room depth as before. Which rooms and pieces are drawn is still
    the game's choice (80033278, 80032cf4). Faces: {4 vertex numbers, u16 texture, u16 flags (0x200 = two-sided)}, groups
    96 = triangles, 97 = quads; textures: 12 bytes, uv0 clut uv1 page uv2 uv3 (table at a2 + 0x58). */
-enum { ROOM_KEY = (16250 >> 3) - 1 };
-static struct { uint32_t addr; uint64_t sum; int state, rd[4]; } nroom[HW_ROOMS];   /* state: 1 on the GPU, -1 left to the game */
+enum { ROOM_KEY = (16250 >> 3) - 1, NROOM_N = 2048 };
+static struct { uint32_t addr; uint64_t sum; int state, rd[4]; } nroom[NROOM_N];   /* state: 1 on the GPU, -1 left to the game */
 static uint64_t nroom_mix(uint64_t h, uint32_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; return h ^ h >> 29; }
 static int nroom_build(int id, uint32_t sec, uint32_t tex) {
     static HwRoomVert out[8192 * 3];
@@ -4313,7 +4313,7 @@ static int nroom_build(int id, uint32_t sec, uint32_t tex) {
             const uint32_t uv[4] = { t0 & 0xffff, t1 & 0xffff, t2 & 0xffff, t2 >> 16 }, cl = t0 >> 16, pg = t1 >> 16;
             const uint32_t depth = (pg >> 7 & 3) > 2 ? 2 : pg >> 7 & 3;
             const int cx = (int)(cl & 63) * 16, cy = (int)(cl >> 6 & 511), tx = (int)(pg & 15) * 64, ty = (int)(pg >> 4 & 1) * 256;
-            HwRoomVert v[4];
+            HwRoomVert v[4] = { 0 };
             uint32_t lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
             for (int k = 0; k < c; k++) {
                 const int i = mem_r8(p + (uint32_t)k);
@@ -4339,7 +4339,18 @@ static int nroom_build(int id, uint32_t sec, uint32_t tex) {
             }
         }
     }
-    return n > 0 && hw_room_set(id, out, n);
+    return n > 0 && hw_room_set(id, out, n, 0);
+}
+static void room_packet(int id, const float m[12], int two, const int rd[4]) {   /* linked in as the game links a face (80011534, 800104b4) */
+    const uint32_t par = cpu.r[6], ot = cpu.r[5] + ROOM_KEY * 8u, used = cpu.r[7] + (ROOM_KEY >> 5) * 4u;
+    uint32_t k = mem_r32(par);
+    if ((int32_t)(k + 8) >= (int32_t)mem_r32(par + 8)) k = mem_r32(par + 4);
+    const uint32_t old = mem_r32(ot);
+    mem_w32(k + 4, gpu_room_put(id, m, two, k + 4, rd));
+    mem_w32(k, 1u << 24 | (old & 0xFFFFFFu));
+    mem_w32(ot, k);
+    if (!old) { mem_w32(ot + 4, k); mem_w32(used, mem_r32(used) | 0x80000000u >> (ROOM_KEY & 31)); }
+    mem_w32(par, k + 8);
 }
 static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 ordering table, a2 draw parameters, a3 its bits in use */
     const uint32_t sec = cpu.r[4], par = cpu.r[6];
@@ -4378,7 +4389,7 @@ static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 or
     }
     int id = -1;
     for (uint32_t h = (sec * 2654435761u) >> 21, i = 0; i < 64 && id < 0; i++) {
-        const uint32_t k = (h + i) & (HW_ROOMS - 1);
+        const uint32_t k = (h + i) & (NROOM_N - 1);
         if (nroom[k].addr == sec) id = (int)k;
         else if (!nroom[k].addr) { nroom[k].addr = sec; nroom[k].state = 0; id = (int)k; }
     }
@@ -4400,17 +4411,299 @@ static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 or
         const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
         m[j] = (float)(h * w * x + ox * z); m[4 + j] = (float)(h * y + oy * z); m[8 + j] = (float)z;
     }
-    /* the packet, linked in as the game links a face (80011534) */
-    const uint32_t ot = cpu.r[5] + ROOM_KEY * 8u, used = cpu.r[7] + (ROOM_KEY >> 5) * 4u;
-    uint32_t k = mem_r32(par);
-    if ((int32_t)(k + 8) >= (int32_t)mem_r32(par + 8)) k = mem_r32(par + 4);
-    const uint32_t old = mem_r32(ot);
-    mem_w32(k + 4, gpu_room_put(id, m, gte_backface_frame == present_count, k + 4, nroom[id].rd));
-    mem_w32(k, 1u << 24 | (old & 0xFFFFFFu));
-    mem_w32(ot, k);
-    if (!old) { mem_w32(ot + 4, k); mem_w32(used, mem_r32(used) | 0x80000000u >> (ROOM_KEY & 31)); }
-    mem_w32(par, k + 8);
+    room_packet(id, m, gte_backface_frame == present_count, nroom[id].rd);
     return 1;
+}
+/* Native objects (with native rooms): a far, opaque prop of the room lists (80033a10) is drawn the same way: its model goes to
+   the GPU once, each object that shows it is one empty packet with its transform. It is painted right after the rooms,
+   sorted against them and other native objects by the exact depth buffer, and writes the room depth, so everything the game
+   still sends as polygons (characters, near props, glass) is tested against it as against a wall. The game's own checks
+   (distance, 80031834) came before. Characters too (8003205c): each bone has a rigid model of its own. Left to the game:
+   see-through faces, and props at the lens (near_pass).
+   RUGRATS_NATIVEOBJ: 0 = off, 1 = all, more = only props at least that many camera units away. Faces: hooks.c pair_panel; colours at model + 0x18. */
+enum { NOBJ_FIRST = 2048, NOBJ_N = HW_ROOMS - NOBJ_FIRST, NOBJ_FACES = 1024, NOBJ_OUT = -1 };   /* NOBJ_OUT: a clockwise face's (a - b) x (c - b) points into the model (y down, z away) */
+static struct { uint32_t addr, frame; uint64_t sum; int state, nv, r, rd[4], semi, builds, layers; uint8_t held; } nobj[NOBJ_N];   /* state: as nroom; r: furthest vertex */
+static int nobj_size(int type) { return type == 0x34 || type == 0x24 || type == 0x3c || type == 0x2c ? 0x18 : type == 0x30 || type == 0x20 || type == 0x28 || type == 0x38 ? 0x0c : 0; }
+static double nobj_cross(const double a[2], const double b[2], const double c[2]) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+static int nobj_flat(const HwRoomVert *A, const HwRoomVert *B) {   /* two triangles on one plane, facing the same way, that overlap */
+    double p[2][3][3], n[2][3];
+    for (int t = 0; t < 2; t++) {
+        const HwRoomVert *q = t ? B : A;
+        for (int i = 0; i < 3; i++) { p[t][i][0] = q[i].x; p[t][i][1] = q[i].y; p[t][i][2] = q[i].z; }
+        double e[2][3];
+        for (int c = 0; c < 3; c++) { e[0][c] = p[t][1][c] - p[t][0][c]; e[1][c] = p[t][2][c] - p[t][0][c]; }
+        for (int c = 0; c < 3; c++) n[t][c] = e[0][(c + 1) % 3] * e[1][(c + 2) % 3] - e[0][(c + 2) % 3] * e[1][(c + 1) % 3];
+        const double l = sqrt(n[t][0] * n[t][0] + n[t][1] * n[t][1] + n[t][2] * n[t][2]);
+        if (l < 1) return 0;
+        for (int c = 0; c < 3; c++) n[t][c] /= l;
+    }
+    if (n[0][0] * n[1][0] + n[0][1] * n[1][1] + n[0][2] * n[1][2] < 0.999) return 0;
+    for (int i = 0; i < 3; i++) {
+        double d = 0;
+        for (int c = 0; c < 3; c++) d += n[0][c] * (p[1][i][c] - p[0][0][c]);
+        if (fabs(d) > 2) return 0;
+    }
+    int ax = 0;
+    for (int c = 1; c < 3; c++) if (fabs(n[0][c]) > fabs(n[0][ax])) ax = c;
+    double q[2][3][2];
+    for (int t = 0; t < 2; t++) for (int i = 0; i < 3; i++) { q[t][i][0] = p[t][i][(ax + 1) % 3]; q[t][i][1] = p[t][i][(ax + 2) % 3]; }
+    for (int t = 0; t < 2; t++) {   /* an edge with the other triangle (but for 2 units) outside: apart */
+        const double s = nobj_cross(q[t][0], q[t][1], q[t][2]) < 0 ? -1 : 1;
+        for (int i = 0; i < 3; i++) {
+            const double *a = q[t][i], *b = q[t][(i + 1) % 3], len = hypot(b[0] - a[0], b[1] - a[1]);
+            int out = 1;
+            for (int j = 0; j < 3 && out; j++) out = s * nobj_cross(a, b, q[!t][j]) <= 2 * len;
+            if (out) return 0;
+        }
+    }
+    return 1;
+}
+/* Details painted onto a model (eyes, badges, stripes) are faces in the plane of the face below. The game orders them by the
+   face flags 8 (one step nearer) and 0x10 (one step further, 800104b4), else by chance of their average depth. Here each such
+   face is lifted off the one below by 3 units: on top is the flagged one, else the smaller, else the first in the model. */
+static double nobj_area(const HwRoomVert *q) {
+    const double a[3] = { q[1].x - q[0].x, q[1].y - q[0].y, q[1].z - q[0].z }, b[3] = { q[2].x - q[0].x, q[2].y - q[0].y, q[2].z - q[0].z };
+    const double x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+    return sqrt(x * x + y * y + z * z);
+}
+static int nobj_under(int a, int b, const int8_t *pri, const double *ar) {   /* face a lies under face b */
+    if (pri[a] != pri[b]) return pri[a] < pri[b];
+    if (fabs(ar[a] - ar[b]) > 0.02 * (ar[a] + ar[b])) return ar[a] > ar[b];
+    return a > b;
+}
+static int nobj_layers(HwRoomVert *v, int n, const int *own, int faces, const int8_t *pri) {
+    static double ar[NOBJ_FACES];
+    static uint8_t lay[NOBJ_FACES];
+    static struct { int a, b; } pr[8192];   /* a under b */
+    int np = 0, top = 0;
+    memset(ar, 0, (size_t)faces * sizeof *ar); memset(lay, 0, (size_t)faces);
+    for (int i = 0; i < n; i += 3) ar[own[i / 3]] += nobj_area(v + i);
+    for (int a = 0; a < n; a += 3) for (int b = a + 3; b < n; b += 3) {
+        const int fa = own[a / 3], fb = own[b / 3];
+        if (fa == fb || np >= 8192 || !nobj_flat(v + a, v + b)) continue;
+        const int u = nobj_under(fa, fb, pri, ar);
+        pr[np].a = u ? fa : fb; pr[np++].b = u ? fb : fa;
+    }
+    for (int ch = np > 0, it = 0; ch && it < 16; it++) {
+        ch = 0;
+        for (int i = 0; i < np; i++) if (lay[pr[i].b] <= lay[pr[i].a] && lay[pr[i].a] < 15) { lay[pr[i].b] = lay[pr[i].a] + 1; ch = 1; if (lay[pr[i].b] > top) top = lay[pr[i].b]; }
+    }
+    if (top) for (int i = 0; i < n; i += 3) {
+        const double l = 3.0 * lay[own[i / 3]];
+        HwRoomVert *q = v + i;
+        const double a[3] = { q[1].x - q[0].x, q[1].y - q[0].y, q[1].z - q[0].z }, b[3] = { q[2].x - q[0].x, q[2].y - q[0].y, q[2].z - q[0].z };
+        const double x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0], d = sqrt(x * x + y * y + z * z);
+        if (!l || d < 1) continue;
+        for (int j = 0; j < 3; j++) { q[j].x += (float)(l * x / d * NOBJ_OUT); q[j].y += (float)(l * y / d * NOBJ_OUT); q[j].z += (float)(l * z / d * NOBJ_OUT); }
+    }
+    return top;
+}
+static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else why not */
+    static HwRoomVert fr[NOBJ_FACES * 12 + NOBJ_FACES * 12], bk[NOBJ_FACES * 12];
+    static int own[NOBJ_FACES * 4];
+    static int8_t pri[NOBJ_FACES];
+    nobj[k].semi = 0;
+    const uint32_t vt = mem_r32(m + 0x14), ct = mem_r32(m + 0x18);
+    int n = 0, nb = 0, face = 0, *rd = nobj[k].rd;
+    rd[0] = 1024; rd[1] = 512; rd[2] = rd[3] = -1;
+    double rr = 0;
+    for (int i = 0; i < nobj[k].nv; i++) {
+        double d = 0;
+        for (uint32_t c = 0; c < 6; c += 2) { const double v = (int16_t)mem_r16(vt + 8 * (uint32_t)i + c); d += v * v; }
+        if (d > rr) rr = d;
+    }
+    nobj[k].r = (int)sqrt(rr) + 1;
+    for (uint32_t p = mem_r32(m + 0x1c);;) {
+        const uint32_t h = mem_r32(p);
+        const int type = (int)(h & 0xffff), cnt = (int)(h >> 16), sz = nobj_size(type);
+        if (type == 0xff) break;
+        const int c = type & 8 ? 4 : 3, tex = type & 4, gour = type & 16;
+        p += 4;
+        for (int f = 0; f < cnt; f++, p += (uint32_t)sz, face++) {
+            const uint32_t fl = mem_r32(p), ix = mem_r32(p + 4), col = mem_r32(p + 8);
+            pri[face] = fl & 0x10 ? -1 : fl & 8 ? 1 : 0;
+            if (fl & 0x80) { nobj[k].semi = 1; continue; }   /* these the game draws */
+            HwRoomVert v[4] = { 0 };
+            uint32_t uv[4] = { 0 }, cl = 0, pg = 0, lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
+            if (tex) {
+                const uint32_t t0 = mem_r32(p + 12), t1 = mem_r32(p + 16), t2 = mem_r32(p + 20);
+                uv[0] = t0 & 0xffff; uv[1] = t1 & 0xffff; uv[2] = t2 & 0xffff; uv[3] = t2 >> 16; cl = t0 >> 16; pg = t1 >> 16;
+            }
+            const uint32_t depth = (pg >> 7 & 3) > 2 ? 2 : pg >> 7 & 3;
+            const int cx = (int)(cl & 63) * 16, cy = (int)(cl >> 6 & 511), tx = (int)(pg & 15) * 64, ty = (int)(pg >> 4 & 1) * 256;
+            for (int j = 0; j < c; j++) {
+                const uint32_t i = ix >> (8 * j) & 255, a = vt + 8 * i, rgb = gour ? mem_r32(ct + 4 * (col >> (8 * j) & 255)) : col;
+                if ((int)i >= nobj[k].nv) return "bad vertex number";
+                const uint32_t u = uv[j] & 255, w = uv[j] >> 8;
+                v[j].x = (int16_t)mem_r16(a); v[j].y = (int16_t)mem_r16(a + 2); v[j].z = (int16_t)mem_r16(a + 4);
+                v[j].r = (float)(rgb & 255); v[j].g = (float)(rgb >> 8 & 255); v[j].b = (float)(rgb >> 16 & 255);
+                v[j].u = (float)u; v[j].v = (float)w;
+                if (u < lo[0]) lo[0] = u; if (u > hi[0]) hi[0] = u;
+                if (w < lo[1]) lo[1] = w; if (w > hi[1]) hi[1] = w;
+            }
+            for (int j = 0; j < c; j++) {
+                v[j].a[0] = tex ? (uint32_t)cx | (uint32_t)cy << 16 : 0; v[j].a[1] = tex ? (uint32_t)(tx / 64) | (uint32_t)(ty / 256) << 4 : 0;
+                v[j].a[2] = tex ? depth | HWF_TEX : 0; v[j].a[3] = tex ? lo[0] | lo[1] << 8 | hi[0] << 16 | hi[1] << 24 : 0;
+            }
+            if (tex) {
+                const int x1 = tx + (depth == 0 ? 64 : depth == 1 ? 128 : 256) - 1, c1 = cx + (depth == 0 ? 16 : 256) - 1;
+                if (tx < rd[0]) rd[0] = tx; if (ty < rd[1]) rd[1] = ty; if (x1 > rd[2]) rd[2] = x1; if (ty + 255 > rd[3]) rd[3] = ty + 255;
+                if (depth < 2) { if (cx < rd[0]) rd[0] = cx; if (cy < rd[1]) rd[1] = cy; if (c1 > rd[2]) rd[2] = c1; if (cy > rd[3]) rd[3] = cy; }
+            }
+            static const uint8_t ord[2][6] = { { 0, 1, 2, 1, 3, 2 }, { 0, 2, 1, 1, 2, 3 } };
+            /* a bent quad: the game looks at its first triangle only, and draws or drops both */
+            float pl[4] = { 0 };
+            if (c == 4 && !(fl & 1)) {
+                double e[3][3], a[3], b[3];
+                for (int j = 0; j < 3; j++) { e[j][0] = v[j + 1].x - v[0].x; e[j][1] = v[j + 1].y - v[0].y; e[j][2] = v[j + 1].z - v[0].z; }
+                for (int j = 0; j < 3; j++) {
+                    const int x = (j + 1) % 3, y = (j + 2) % 3;
+                    a[j] = e[0][x] * e[1][y] - e[0][y] * e[1][x];
+                    b[j] = (e[2][x] - e[0][x]) * (e[1][y] - e[0][y]) - (e[2][y] - e[0][y]) * (e[1][x] - e[0][x]);
+                }
+                const double la = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), lb = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+                if (la >= 1 && lb >= 1 && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.995 * la * lb) {
+                    for (int j = 0; j < 3; j++) pl[j] = (float)(a[j] / la);
+                    pl[3] = -(pl[0] * v[0].x + pl[1] * v[0].y + pl[2] * v[0].z);
+                }
+            }
+            if (pl[0] != 0 || pl[1] != 0 || pl[2] != 0) {
+                for (int s = 0; s < 2; s++) for (int j = 0; j < 12; j++) {
+                    HwRoomVert q = v[ord[j / 6][j % 6]];
+                    for (int x = 0; x < 4; x++) q.pl[x] = s ? -pl[x] : pl[x];
+                    if (s) bk[nb++] = q; else { own[n / 3] = face; fr[n++] = q; }
+                }
+                continue;
+            }
+            for (int s = 0; s < 2; s++) for (int j = 0; j < (c == 4 ? 6 : 3); j++) {
+                if (!s || fl & 1) { own[n / 3] = face; fr[n++] = v[ord[s][j]]; }
+                else bk[nb++] = v[ord[s][j]];
+            }
+        }
+    }
+    if (!n) return "no faces";
+    if (nobj[k].builds < 8) { nobj[k].builds++; nobj[k].layers = nobj_layers(fr, n, own, face, pri); }   /* not for our models made anew each frame */
+    if (rd[2] < 0) rd[0] = rd[1] = rd[2] = rd[3] = 0;
+    memcpy(fr + n, bk, (size_t)nb * sizeof *bk);
+    return hw_room_set(NOBJ_FIRST + k, fr, n + nb, nb) ? NULL : "no buffer";
+}
+static int near_pass;              /* (below) object at the lens the game never drew this close: its rules for single faces */
+static int semi_only;              /* the game draws only the see-through faces of this model */
+static int nr_clip(double (*in)[3], int n, double (*out)[3], double a0, double a1, double a2);
+/* A triangle over the PS1's size limit (1023 x 511) that would fill much of the view: the PS1 GPU drops those, and at the
+   camera that is what keeps a cupboard or bench beside it from covering everything (Stu's workshop from below). Such an
+   object stays with the game this frame. Smaller ones are drawn: the lamp post at the edge of the wide view in Reptar 2010,
+   which the limit hid. RUGRATS_NATIVEBLOCK = the part of the view in percent (default 20, 0 = never); once left to the game, an
+   object comes back under 2/5 of that (was: held), so a turning camera does not flip it to and fro. */
+static int nobj_blocks(uint32_t m, int nv, const double r[9], const double t[3], double ox, double oy, double h, double w, int was) {
+    static int lim = -1;
+    static double P[256][3];
+    if (lim < 0) { const char *e = getenv("RUGRATS_NATIVEBLOCK"); lim = e ? atoi(e) : 20; }
+    if (!lim || nv > 256) return 0;
+    const uint32_t vt = mem_r32(m + 0x14);
+    for (int i = 0; i < nv; i++) {
+        const double x = (int16_t)mem_r16(vt + 8 * (uint32_t)i), y = (int16_t)mem_r16(vt + 8 * (uint32_t)i + 2), z = (int16_t)mem_r16(vt + 8 * (uint32_t)i + 4);
+        for (int j = 0; j < 3; j++) P[i][j] = (r[3 * j] * x + r[3 * j + 1] * y + r[3 * j + 2] * z) / 4096 + t[j];
+    }
+    for (uint32_t p = mem_r32(m + 0x1c);;) {
+        const uint32_t g = mem_r32(p);
+        const int type = (int)(g & 0xffff), cnt = (int)(g >> 16), sz = nobj_size(type);
+        if (type == 0xff || !sz) return 0;
+        p += 4;
+        for (int f = 0; f < cnt; f++, p += (uint32_t)sz) {
+            const uint32_t fl = mem_r32(p), ix = mem_r32(p + 4);
+            if (fl & 0x80) continue;
+            for (int q = 0; q < (type & 8 ? 2 : 1); q++) {
+                static const uint8_t ord[2][3] = { { 0, 1, 2 }, { 1, 3, 2 } };
+                double a[12][3], b[12][3], x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+                int n = 3, lens = 0;
+                for (int j = 0; j < 3; j++) {
+                    memcpy(a[j], P[ix >> (8 * ord[q][j]) & 255], sizeof a[j]);
+                    if (a[j][2] < 16) { lens = 1; continue; }
+                    const double x = h * w * a[j][0] / a[j][2], y = h * a[j][1] / a[j][2];
+                    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                }
+                if (!lens && x1 - x0 <= 1023 && y1 - y0 <= 511) continue;
+                if (!(fl & 1)) {
+                    const double *A = a[0], *B = a[1], *C = a[2];
+                    if (A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]) <= 0) continue;
+                }
+                n = nr_clip(a, n, b, 0, 0, 1);  for (int j = 0; j < n; j++) b[j][2] -= 16;
+                n = nr_clip(b, n, a, 0, 0, 1);  for (int j = 0; j < n; j++) a[j][2] += 16;
+                n = nr_clip(a, n, b, h * w, 0, ox + 256);   n = nr_clip(b, n, a, -h * w, 0, 256 - ox);
+                n = nr_clip(a, n, b, 0, h, oy + 120);       n = nr_clip(b, n, a, 0, -h, 120 - oy);
+                double area = 0;
+                for (int j = 0; j < n; j++) {
+                    const double *A = a[j], *B = a[(j + 1) % n];
+                    if (A[2] > 0 && B[2] > 0) area += (A[0] * B[1] - B[0] * A[1]) * h * h * w / (A[2] * B[2]) / 2;
+                }
+                if ((area < 0 ? -area : area) * 100 > (was ? 0.4 : 1) * lim * 512.0 * 240) return 1;
+            }
+        }
+    }
+}
+static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces; args as 80010000: a0 model, a1 ordering table, a2 draw parameters, a3 its bits in use */
+    static int nearest = -1, lg;
+    const uint32_t m = cpu.r[4], par = cpu.r[6];
+    if (nearest < 0) { const char *e = getenv("RUGRATS_NATIVEOBJ"); nearest = e ? atoi(e) : 1; lg = getenv("RUGRATS_NATIVEOBJLOG") != NULL; }
+    if (!opt.native_rooms || !nearest || gte_dcls != DCLS_OBJ || near_pass || !m || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
+    /* the posed parents in the hub (Grandpa, DiDi, Stu: 4093..4095, Stu's legs 4092) and Stu's crate (4091): their parts reach
+       into each other and are sorted by rules of their own (gpu.c POSED_LOW_GAP, POSED_CRATE_GAP), not by depth alone */
+    if (gte_oid_fixed >= 4091u && gte_oid_fixed <= 4095u) return 0;
+    const int bone = cpu.r[31] == 0x80032348u;
+    if (bone && nearest > 1) return 0;
+    double ox, oy, h, w, r[9], t[3];
+    gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
+    if (nearest > 1 && t[2] < nearest || mem_r32(par + 0x48) || mem_r32(par + 0x4c)) return 0;
+    int k = -1;
+    for (uint32_t i = 0, a = m * 2654435761u >> 21; i < 64 && k < 0; i++) {
+        const int j = (int)((a + i) & (NOBJ_N - 1));
+        if (nobj[j].addr == m) k = j;
+        else if (!nobj[j].addr) { nobj[j].addr = m; nobj[j].state = 0; nobj[j].frame = present_count - 1; k = j; }
+    }
+    if (k < 0) { k = (int)(m * 2654435761u >> 21); nobj[k].addr = m; nobj[k].state = 0; nobj[k].frame = present_count - 1; }
+    if (nobj[k].frame != present_count || !nobj[k].state) {   /* its content, once per frame */
+        const int nv = (int16_t)mem_r16(m + 0x10);
+        const uint32_t vt = mem_r32(m + 0x14), ct = mem_r32(m + 0x18);
+        const char *bad = nv <= 0 || nv > 256 ? "vertex count" : NULL;
+        uint64_t sum = nroom_mix(nroom_mix(vt, ct), (uint32_t)nv);
+        int total = 0;
+        for (int i = 0; i < nv && !bad; i++) sum = nroom_mix(nroom_mix(sum, mem_r32(vt + 8 * (uint32_t)i)), mem_r16(vt + 8 * (uint32_t)i + 4));
+        for (uint32_t p = mem_r32(m + 0x1c); !bad;) {
+            const uint32_t g = mem_r32(p);
+            const int type = (int)(g & 0xffff), cnt = (int)(g >> 16), sz = nobj_size(type);
+            if (type == 0xff) break;
+            if (!sz || !cnt || (total += cnt) > NOBJ_FACES) { bad = "face group"; break; }
+            sum = nroom_mix(sum, g); p += 4;
+            for (int f = 0; f < cnt; f++) for (int j = 0; j < sz; j += 4, p += 4) {
+                const uint32_t x = mem_r32(p);
+                sum = nroom_mix(sum, x);
+                if (j == 8 && type & 16) for (int c = 0; c < (type & 8 ? 4 : 3); c++) sum = nroom_mix(sum, mem_r32(ct + 4 * (x >> (8 * c) & 255)));
+            }
+        }
+        nobj[k].frame = present_count;
+        if (!nobj[k].state || nobj[k].sum != sum) {
+            nobj[k].sum = sum; nobj[k].nv = nv;
+            if (!bad) bad = nobj_build(k, m);
+            nobj[k].state = bad ? -1 : 1;
+            if (lg) rt_logf("native objects: model %08x, %d vertices, %d faces: %s\n", m, nv, total, bad ? bad : nobj[k].semi ? "on the GPU but for see-through faces" : nobj[k].layers ? "on the GPU with layers" : "on the GPU");
+        }
+    }
+    /* whole object past the near limit and short of the distance where the game drops faces (average depth 16000, 80010174) */
+    if (nobj[k].state < 0 || nearest > 1 && t[2] - nobj[k].r < nearest || (t[2] + nobj[k].r) * 3 * (int32_t)gte_read(61) / 4096 >= 16000) return 0;
+    nobj[k].held = t[2] - nobj[k].r < 2048 && nobj_blocks(m, nobj[k].nv, r, t, ox, oy, h, w, nobj[k].held);
+    if (nobj[k].held) {
+        if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x would fill the view, left to the game\n", present_count, m);
+        return 0;
+    }
+    float mt[12];
+    for (int j = 0; j < 4; j++) {
+        const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
+        mt[j] = (float)(h * w * x + ox * z); mt[4 + j] = (float)(h * y + oy * z); mt[8 + j] = (float)z;
+    }
+    if (lg && t[2] - nobj[k].r < 160 && present_count % 100 == 0) rt_logf("f%u native objects: at the lens: %08x, centre %.0f %.0f %.0f, radius %d, %s, seen by the game at %08x\n", present_count, m, t[0], t[1], t[2], nobj[k].r, bone ? "bone" : "prop", cpu.r[16]);
+    room_packet(NOBJ_FIRST + k, mt, HWR_OBJ | (gte_obj_backface ? HWR_BACK : 0) | (t[2] - nobj[k].r < 16384 ? HWR_NEAR : 0) | (bone ? HWR_ACTOR : 0), nobj[k].rd);
+    return 1 + nobj[k].semi;
 }
 int rt_hook_80010e14(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_80010e14, &in, DCLS_ROOM); }
 /* Pickup sprites: the game hides them behind walls only by painting nearer room faces over them. Native rooms are painted
@@ -4504,6 +4797,7 @@ static int obj_trace;   /* (declared again below; debug RUGRATS_OBJTRACE) */
 int hooks_posed_low_mesh(uint32_t mesh);
 int rt_hook_80010000(void) {
     static int in, on = -1, lg = -1;
+    int nat = 0;
     if (in) return 0;
     int seasonal_mesh_draw(void);
     if (cpu.r[31] == 0x80031d18u && seasonal_mesh_draw()) return 1;   /* a hanging decoration drawn from the GPU's own copy */
@@ -4544,13 +4838,17 @@ int rt_hook_80010000(void) {
         if (cpu.r[31] == 0x80032348u && hooks_stu_shin(cpu.r[4], &k, &col)) {
             int16_t *R = gte_rot(), sv[3];
             for (int i = 0; i < 3; i++) { sv[i] = R[i * 3 + col]; R[i * 3 + col] = (int16_t)lround(sv[i] * k); }
-            in = 1; f_80010000(); in = 0;
+            if (!(nat = obj_native()) || nat == 2) { semi_only = nat == 2; in = 1; f_80010000(); in = 0; semi_only = 0; }
             for (int i = 0; i < 3; i++) R[i * 3 + col] = sv[i];
             return 1;
         }
     }
     if (on < 0) { const char *e = getenv("RUGRATS_PAIRCULL"); on = e ? atoi(e) != 0 : 1; }
     if (lg < 0) lg = getenv("RUGRATS_PAIRLOG") != NULL;
+    if ((cpu.r[31] == 0x80031d18u || cpu.r[31] == 0x80032348u) && (nat = obj_native()) != 0) {
+        if (nat == 2) { semi_only = 1; in = 1; f_80010000(); in = 0; semi_only = 0; }
+        return 1;
+    }
     const uint32_t m = cpu.r[4], obj = cpu.r[16];
     if (obj_trace) rt_logf("f%u objtrace model %08x draw (ra %08x, %d vertices)\n", present_count, m, cpu.r[31], (int16_t)mem_r16(m + 0x10));
     if (!on || !m || cpu.r[31] != 0x80031d18u) return 0;
@@ -4743,6 +5041,7 @@ static void near_face(void (*fn)(void), int *in, int nv) {
     if (lg < 0) lg = getenv("RUGRATS_NEARLOG") != NULL;
     const uint32_t ix = mem_r32(cpu.r[16] + 4), tab = cpu.r[14];
     *in = 1; fn(); *in = 0;
+    if (semi_only && !(mem_r32(cpu.r[16]) & 0x80)) { cpu.r[25] = 0; return; }
     if (obj_trace) {
         char b[300]; int m = 0;
         for (int i = 0; i < nv; i++) {
@@ -5056,8 +5355,8 @@ static void obj_lens_rescue(int nv) {
     cpu.r[21] = (uint32_t)otz;
     cpu.r[25] = 1;
 }
-int rt_hook_800102dc(void) { static int in; if (in || !(near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_800102dc, &in, 4); return 1; }
-int rt_hook_80010174(void) { static int in; if (in || !(near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_80010174, &in, 3); return 1; }
+int rt_hook_800102dc(void) { static int in; if (in || !(semi_only || near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_800102dc, &in, 4); return 1; }
+int rt_hook_80010174(void) { static int in; if (in || !(semi_only || near_pass || pair_model || obj_lens_on() || obj_trace)) return 0; near_face(f_80010174, &in, 3); return 1; }
 /* Angelica in Egg Hunt (eggrival.c): the egg in her hands, drawn right after her. The level's eggs (model id 0x1f0) are
    sprites: their draw 800324a0 calls 8008afc4(+0xb0, position, &size +0xb4, &colour +0xb8, [sp+16] picture +0xac).
    The same call with the taken egg's values (kept by eggrival.c) and her hands' position. */

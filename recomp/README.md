@@ -36,7 +36,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | Right stick (Xbox / Sony pad), J / L / I / K | Turn the camera around the player / look up-down (F1 rows "Right-stick camera" Off / On / On, auto-center and "Camera up/down" Normal / Inverted; ini `[input] rstick_camera` 0/1/2 default 1, `rstick_invert`). Once turned, the camera keeps that world direction and always eases back (about 1 s, walking or not) to the game's own follow distance after walls pushed it in; auto-center hands it back to the game after 1.5 s without the stick. R1 (the game's own "camera behind the player" button, whatever it is bound to) snaps the turned camera behind the player at once, like the original; the stick keeps control afterwards. In tunnels it stops at the walls / ceiling (uses the level's collision grid). Debug: `RUGRATS_RCAM`, test input `RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,...` |
 | F1, either stick click (pad) | Options menu (pauses the game; saves to `rugrats.ini`) |
 | F3 | FPS counter on/off (top-right; also an F1 menu row, ini `[video] fps_counter`) |
-| F4 | experiment, Windows GPU renderer only: native rooms on/off (see "Native rooms"; not saved) |
+| F4 | experiment, Windows GPU renderer only: Renderer: GPU (legacy) / GPU (native) (see "Native renderer"; not saved) |
 | F5 / F7 | quick save / quick load (slot 1-4; also in the F1 menu for pads) |
 | F6 | next quick save slot |
 | F9 | toggle widescreen (off, and back to the shape it had) |
@@ -393,13 +393,19 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
 - **Renderer Fixes** (F1 Video row, `render_fixes` in `[video]`, default 1, `RUGRATS_RENDERFIXES=0/1`; since 2026-11-26 one
   row for the three parts below, which were separate rows; an older ini with any of `depthfix` / `dupfix` / `objsort` = 0
   starts with it off). The parts keep their own debug switches (`RUGRATS_DEPTHFIX`, `RUGRATS_DUPFIX`, `RUGRATS_OBJSORT`).
-- **Native rooms** (experiment, Windows Direct3D 11 renderer only, default off; ini `[video] native_rooms = 1`, F4 switches
-  it while playing, `RUGRATS_NATIVEROOMS=0/1`): room pieces are read from the level data, kept as meshes on the GPU and
+- **Native renderer** (experiment, Windows Direct3D 11 only, not the default; F1 row "Renderer" = "GPU (native)", ini `[video]
+  renderer = 2`, F4 switches it while playing, `RUGRATS_NATIVEROOMS=0/1`; the usual GPU renderer is "GPU (legacy)" there): room pieces are read from the level data, kept as meshes on the GPU and
   sorted by a depth buffer, instead of being projected, split and sorted face by face by the game's code. Objects and
-  pickup sprites are tested against that depth. The game still picks which rooms are drawn, and everything except
-  rooms is drawn as before. Needs `depthfix`. Known differences: texture packs are ignored on rooms; a wall right at the
-  camera can show where the game leaves it out, and is cut off at the lens instead of filling the screen. The CPU
-  and SDL renderers ignore the option.
+  pickup sprites are tested against that depth. Props and characters are drawn the same way (every character part is a
+  rigid model). The game still picks what is drawn, and see-through faces, shadows, sprites, the HUD, the posed parents
+  in the hub and Stu's crate are drawn as before. Needs `depthfix`. Known differences: texture packs are ignored on what is
+  drawn natively; a wall right at the camera can show where the game leaves it out, and is cut off at the lens instead of
+  filling the screen; polygons over the PS1's size limit are drawn (a lamp post at the edge of the wide view in Reptar
+  2010), unless one would fill much of the view: then the game draws that object. The CPU and SDL renderers ignore the
+  option. Debug: `RUGRATS_NATIVEOBJ=0` = rooms only (a number over 1 = props from that distance only),
+  `RUGRATS_NATIVEOBJLOG=1`, `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = never left to the game),
+  `RUGRATS_ACTORGAP=<units>` (default 24, how far characters are pulled in front of what they touch),
+  `RUGRATS_GLASSBOX=0` turns off the quick bounding-box check of held glass (not only for native rooms; same picture).
 - **Hide objects behind walls** (part of Renderer Fixes; `opt.depthfix`). The game sorts room polygons by their
   farthest corner, so a world object behind a big near room face (a shelf top seen from above) can paint over it.
   Hi-res renderers keep a depth buffer: room geometry writes it, world objects are hidden where they are more than

@@ -1915,17 +1915,18 @@ static void mesh_mark(uint32_t w) {
 /* Native rooms (hooks.c room_native): the same kind of empty packet, one per room piece. rd = VRAM area its textures use */
 #define ROOM_WORD 0xDF0000u
 static int hud_3d;
-static struct { uint32_t addr; int id, two, rd[4]; float m[12]; } room_q[MESH_SLOTS];
+#define ROOM_SLOTS 4096   /* a few frames of pieces and objects */
+static struct { uint32_t addr; int id, two, rd[4]; float m[12]; } room_q[ROOM_SLOTS];
 static unsigned room_wr;
 uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]) {
-    const unsigned k = room_wr++ % MESH_SLOTS;
+    const unsigned k = room_wr++ % ROOM_SLOTS;
     room_q[k].addr = addr & 0x7FFFFC; room_q[k].id = id; room_q[k].two = twosided;
     memcpy(room_q[k].m, m, sizeof room_q[k].m); memcpy(room_q[k].rd, rd, sizeof room_q[k].rd);
     return ROOM_WORD | k;
 }
 static void room_mark(uint32_t w) {
     const unsigned k = w & 0xFFFFu;
-    if (!hw_s || k >= MESH_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;
+    if (!hw_s || k >= ROOM_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;
     const St st = cur_st();
     float m[12];
     for (int j = 0; j < 4; j++) {
@@ -1933,7 +1934,7 @@ static void room_mark(uint32_t w) {
         m[4 + j] = room_q[k].m[4 + j] + (float)g.offy * room_q[k].m[8 + j];
         m[8 + j] = room_q[k].m[8 + j];
     }
-    hw_room_add(room_q[k].id, m, hw_flags(&st, 1, 0, 0, st.dither, 0), hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
+    hw_room_add(room_q[k].id, m, hw_flags(&st, room_q[k].two < 2, 0, 0, st.dither, 0) | (room_q[k].two & HWR_OBJ ? (OID_DECOR | (room_q[k].two & HWR_ACTOR ? OID_ACTOR : 0)) << 16 : 0), hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
     hw_note_read(room_q[k].rd[0], room_q[k].rd[1], room_q[k].rd[2], room_q[k].rd[3]);
     if (occl_n) occl_emit(&st);
     hud_3d += 64;   /* the 3D scene has started (HUD protection) */
@@ -2283,6 +2284,7 @@ static int glass_cur;             /* exec_poly: the current polygon's hi-res tri
 typedef struct { St st; Vtx a, b, c; int textured, gouraud, semi_on, raw, clutx, cluty, tpx, tpy, depth; } GlassTri;
 static GlassTri glass_q[4096];
 static int glass_n;
+static int glass_bb[4096][4];     /* x0, y0, x1, y1 of each held triangle (glass_flush_over: most polygons touch none) */
 static int glass_on(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_GLASSFIX"); on = e ? atoi(e) : 1; }
@@ -2315,6 +2317,11 @@ static void glass_push(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gour
     GlassTri *q = &glass_q[glass_n++];
     q->st = *st; q->a = a; q->b = b; q->c = c; q->textured = textured; q->gouraud = gouraud; q->semi_on = semi_on;
     q->raw = raw; q->clutx = clutx; q->cluty = cluty; q->tpx = tpx; q->tpy = tpy; q->depth = depth;
+    int *bb = glass_bb[glass_n - 1];
+    bb[0] = a.x < b.x ? a.x : b.x; if (c.x < bb[0]) bb[0] = c.x;
+    bb[1] = a.y < b.y ? a.y : b.y; if (c.y < bb[1]) bb[1] = c.y;
+    bb[2] = a.x > b.x ? a.x : b.x; if (c.x > bb[2]) bb[2] = c.x;
+    bb[3] = a.y > b.y ? a.y : b.y; if (c.y > bb[3]) bb[3] = c.y;
 }
 /* 2D overlap of two convex polygons (separating axis), native coordinates. mpx = +1: touching within 1 px counts as
    overlap; -1: must overlap by more than ~1 px (glass sheets sharing an edge do not count) */
@@ -2416,11 +2423,31 @@ static void glass_flush_over(const Vtx *v, int nv, int dm) {
     static unsigned char mk[1024];
     static int tq[1024][3][2];
     int any = 0;
+    /* bounding boxes first (2026-12-26: this check was ~1.8 ms a frame in Reptar 2010 with the spotlights on). 2 px of
+       margin, more than glass_hit's own 1 px. RUGRATS_GLASSBOX=0 = off, 2 = log where the full test disagrees. */
+    static int box = -1;
+    if (box < 0) { const char *e = getenv("RUGRATS_GLASSBOX"); box = e ? atoi(e) : 1; }
+    int x0 = p[0][0], y0 = p[0][1], x1 = x0, y1 = y0;
+    for (int k = 1; k < nv; k++) {
+        if (p[k][0] < x0) x0 = p[k][0]; if (p[k][0] > x1) x1 = p[k][0];
+        if (p[k][1] < y0) y0 = p[k][1]; if (p[k][1] > y1) y1 = p[k][1];
+    }
+    x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;
+    if (box == 1) {
+        int i = 0;
+        while (i < n && (glass_bb[i][0] > x1 || glass_bb[i][2] < x0 || glass_bb[i][1] > y1 || glass_bb[i][3] < y0)) i++;
+        if (i == n) return;
+    }
     for (int i = 0; i < n; i++) {
         const GlassTri *g3 = &glass_q[i];
         tq[i][0][0] = g3->a.x; tq[i][0][1] = g3->a.y; tq[i][1][0] = g3->b.x; tq[i][1][1] = g3->b.y;
         tq[i][2][0] = g3->c.x; tq[i][2][1] = g3->c.y;
-        mk[i] = (unsigned char)glass_hit(p, nv, tq[i], 3, 1);
+        const int away = glass_bb[i][0] > x1 || glass_bb[i][2] < x0 || glass_bb[i][1] > y1 || glass_bb[i][3] < y0;
+        mk[i] = (unsigned char)(box == 1 && away ? 0 : glass_hit(p, nv, tq[i], 3, 1));
+        if (box == 2 && away && mk[i])
+            rt_logf("glass box: disagrees, nv %d (%d,%d) (%d,%d) (%d,%d) (%d,%d) held (%d,%d) (%d,%d) (%d,%d)\n", nv, p[0][0], p[0][1],
+                    p[1][0], p[1][1], p[2][0], p[2][1], nv == 4 ? p[3][0] : 0, nv == 4 ? p[3][1] : 0, tq[i][0][0], tq[i][0][1],
+                    tq[i][1][0], tq[i][1][1], tq[i][2][0], tq[i][2][1]);
         if (mk[i] && dm == DM_TEST && behind_on && glass_behind(v, nv, g3)) mk[i] = 0;
         /* write-notest room pieces release only glass they lie wholly in front of (a corridor wall in front of far
            engine-room glass draws over it, game order; a case floor touching its glass wall keeps the glass held) */
@@ -2455,7 +2482,7 @@ static void glass_flush_over(const Vtx *v, int nv, int dm) {
                         q->tpx, q->tpy, q->depth);
             out++;
         } else {
-            if (kept != i) glass_q[kept] = *q;
+            if (kept != i) { glass_q[kept] = *q; memcpy(glass_bb[kept], glass_bb[i], sizeof glass_bb[i]); }
             kept++;
         }
     }

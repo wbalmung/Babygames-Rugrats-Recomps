@@ -60,11 +60,17 @@ void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int
 /* native rooms (experiment, opt.native_rooms, D3D11 only): a piece of a room straight from the level's own mesh, in the
    piece's own units, textured from the VRAM copy with perspective, sorted by a real depth buffer of its own; it also
    writes the room depth the polygons (objects) are tested against. flags / tpw = bits or-ed into every vertex' a[2] / a[1] */
-typedef struct { float x, y, z, r, g, b, u, v; uint32_t a[4]; } HwRoomVert;   /* a: clut, tpage, flags, uvlim as in HwVert */
+typedef struct { float x, y, z, r, g, b, u, v; uint32_t a[4]; float pl[4]; } HwRoomVert;   /* a: clut, tpage, flags, uvlim as in HwVert;
+   pl: not 0 = drawn only while the eye is on the negative side of this plane (bent quads) */
 int hw_room_on(void);
-int hw_room_set(int id, const HwRoomVert *v, int n);   /* id 0..HW_ROOMS-1, clockwise on screen = front; 0 = failed */
+int hw_room_set(int id, const HwRoomVert *v, int n, int nback);   /* id 0..HW_ROOMS-1, clockwise on screen = front; 0 = failed;
+   nback: the last vertices are back faces, drawn only with twosided 3 */
 void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1);
-#define HW_ROOMS 2048
+/* twosided: 0 / 1 = a room piece; HWR_OBJ = a native object (hooks.c obj_native), nearer by the room gap when sorted against
+   the rooms; HWR_BACK = with its back faces, four gaps further away (as gpu.c RUGRATS_BACKZ); HWR_NEAR = near the camera:
+   that gap is worked out per pixel, and it is stored in the object depth (oz); HWR_ACTOR = a character: a little nearer still */
+enum { HWR_BACK = 1, HWR_OBJ = 2, HWR_NEAR = 4, HWR_ACTOR = 8 };
+#define HW_ROOMS 4096
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);
 void hw_flush(void);
 const uint16_t *hw_readback(void); /* whole hi-res VRAM as 15-bit (slow; menu / test shots) */

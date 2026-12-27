@@ -58,9 +58,9 @@ def label_of(names, v, i):
     return names[i]
 
 
-def settings():
+def settings(table=None):
     rows = []
-    for tab, label, sec, key, default, values, names, hint in launcher.REPTAR_G.settings:   # not SETTINGS: that has Studio Tour's rows too
+    for tab, label, sec, key, default, values, names, hint in table or launcher.REPTAR_G.settings:   # not SETTINGS: that has Studio Tour's rows too
         if (sec, key) in SKIP:
             continue
         k = f"{sec}/{key}"
@@ -130,7 +130,7 @@ def linux_text():
     m["prepare"]["done"][0] = GAME + "/rugrats"
     m["system"] = {"linux": {"glibc": "2.31", "graphics": {"vulkan": "1.0"}}}
     hidden = {f"{s}_{k}" for s, k in LINUX_HIDDEN}
-    m["settings"] = [s for s in m["settings"] if s["id"] not in hidden]
+    m["settings"] = [s for s in settings(launcher.two_renderers(launcher.REPTAR_G.settings, "GPU (D3D11)")) if s["id"] not in hidden]
     return linux_words(text(m))
 
 

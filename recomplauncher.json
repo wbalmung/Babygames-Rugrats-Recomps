@@ -391,7 +391,7 @@
     {
       "id": "video_renderer",
       "label": "Renderer",
-      "help": "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the processor (old path).",
+      "help": "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and characters itself; much faster, needs Renderer Fixes. In game: F4. CPU: old path.",
       "group": "Video",
       "choices": [
         {
@@ -401,9 +401,15 @@
           }
         },
         {
-          "label": "GPU (D3D11)",
+          "label": "GPU (legacy)",
           "set": {
             "video/renderer": "1"
+          }
+        },
+        {
+          "label": "GPU (native)",
+          "set": {
+            "video/renderer": "2"
           }
         }
       ],

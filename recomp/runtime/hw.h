@@ -182,7 +182,8 @@ typedef struct {
     int internal;        /* internal resolution multiplier for 3D/2D drawing, 1..MAX_INTERNAL */
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */
     int renderer;        /* 1 = D3D11 hardware renderer for internal resolution above 1x, 0 = CPU threads */
-    int native_rooms;    /* experiment (ini [video] native_rooms, F4, default 0): rooms drawn from the level's meshes by the GPU (hooks.c room_native) */
+    int native_rooms;    /* renderer row "GPU (native)" (ini [video] renderer = 2, F4): rooms, objects and characters drawn from their meshes by the GPU (hooks.c room_native, obj_native) */
+    int renderer_row;    /* the Renderer row: 0 CPU, 1 GPU, 2 GPU (native) */
     int perspective;     /* 1 = perspective-correct textures on 3D polygons with known corner depths (hi-res only; needs depthfix) */
     int subpixel;        /* keep the GTE's sub-pixel screen positions for hi-res drawing (no wobble): 0 off, 1 near only, 2 all */
     int analog_move;     /* 1 = Analog Movement: left stick reaches the game as a DualShock stick, 360-degree movement (hooks.c rt_hook_8001acc0); 0 = stick = d-pad */
