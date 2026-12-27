@@ -1915,26 +1915,137 @@ static void mesh_mark(uint32_t w) {
 /* Native rooms (hooks.c room_native): the same kind of empty packet, one per room piece. rd = VRAM area its textures use */
 #define ROOM_WORD 0xDF0000u
 static int hud_3d;
+static int glass_n;
+void gpu_glass_flush(void);
 #define ROOM_SLOTS 4096   /* a few frames of pieces and objects */
-static struct { uint32_t addr; int id, two, rd[4]; float m[12]; } room_q[ROOM_SLOTS];
+static struct { uint32_t addr; int id, two, rd[4]; float m[12]; int gn, gsub, e1; unsigned gi; } room_q[ROOM_SLOTS];
 static unsigned room_wr;
+#define GLASS_IX (1u << 18)   /* the same for their see-through faces */
+static uint16_t glass_ix[GLASS_IX];
+static unsigned glass_wr;
 uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]) {
     const unsigned k = room_wr++ % ROOM_SLOTS;
-    room_q[k].addr = addr & 0x7FFFFC; room_q[k].id = id; room_q[k].two = twosided;
+    room_q[k].addr = addr & 0x7FFFFC; room_q[k].id = id; room_q[k].two = twosided; room_q[k].gn = room_q[k].gsub = 0;
     memcpy(room_q[k].m, m, sizeof room_q[k].m); memcpy(room_q[k].rd, rd, sizeof room_q[k].rd);
     return ROOM_WORD | k;
+}
+uint32_t gpu_glass_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4], const uint16_t *ix, int n, int nsub, int e1) {
+    const uint32_t w = gpu_room_put(id, m, twosided, addr, rd);
+    const unsigned k = w & 0xFFFFu, c = (unsigned)(n + nsub);
+    if (glass_wr % GLASS_IX + c > GLASS_IX) glass_wr += GLASS_IX - glass_wr % GLASS_IX;   /* in one piece */
+    room_q[k].gi = glass_wr; room_q[k].gn = n; room_q[k].gsub = nsub; room_q[k].e1 = e1;
+    memcpy(glass_ix + glass_wr % GLASS_IX, ix, c * sizeof *ix);
+    glass_wr += c;
+    return w;
+}
+/* Loose polygons of the world: the game's packet stays in its list, its first word names the slot and the rest are GP0 00. The mode
+   of an untextured see-through one is the drawing mode when its turn comes, as on the console. */
+#define LOOSE_WORD 0xDD0000u
+#define LOOSE_SLOTS 8192
+static struct { uint32_t addr, tp; int cx, cy, n; uint8_t tex, semi; float m[12], nearer; HwRoomVert v[6]; } loose_q[LOOSE_SLOTS];
+static unsigned loose_wr;
+int gpu_loose_poly(uint32_t pkt, const double (*p)[3], float nearer) {
+    const uint32_t op = mem_r32(pkt + 4) >> 24;
+    if (op < 0x20 || op > 0x3f || !hw_s) return 0;
+    const int nv = op & 8 ? 4 : 3, tex = (op & 4) != 0, gour = (op & 16) != 0, raw = tex && op & 1;
+    if ((int)(mem_r32(pkt) >> 24) != nv * (1 + tex) + 1 + (gour ? nv - 1 : 0)) return 0;
+    HwRoomVert c[4] = { 0 };
+    uint32_t a = pkt + 4, col = mem_r32(a), uv[4] = { 0 };
+    for (int k = 0; k < nv; k++) {
+        if (gour && k) col = mem_r32(a);
+        if (gour || !k) a += 4;
+        double P[3];
+        if (p) memcpy(P, p[k], sizeof P);
+        else {
+            int fx, fy;
+            if (subpx_tag_get(a, mem_r32(a), &fx, &fy) < 0 || !tp_out.ok || tag_mid) return 0;
+            for (int j = 0; j < 3; j++) P[j] = tp_out.p[j];
+        }
+        a += 4;
+        if (nearer < 0 && P[2] < 65) return 0;   /* in front of the near plane, which the console has not */
+        c[k].x = (float)P[0]; c[k].y = (float)P[1]; c[k].z = (float)P[2];
+        c[k].r = raw ? 128 : (float)(col & 255); c[k].g = raw ? 128 : (float)(col >> 8 & 255); c[k].b = raw ? 128 : (float)(col >> 16 & 255);
+        if (tex) { uv[k] = mem_r32(a); a += 4; c[k].u = (float)(uv[k] & 255); c[k].v = (float)(uv[k] >> 8 & 255); }
+    }
+    const unsigned k = loose_wr++ % LOOSE_SLOTS;
+    const uint32_t tp = uv[1] >> 16, dp = (tp >> 7 & 3) > 2 ? 2 : tp >> 7 & 3;
+    uint32_t lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
+    for (int j = 0; j < nv; j++) for (int i = 0; i < 2; i++) { const uint32_t t = uv[j] >> (8 * i) & 255; if (t < lo[i]) lo[i] = t; if (t > hi[i]) hi[i] = t; }
+    loose_q[k].addr = (pkt + 4) & 0x7FFFFC; loose_q[k].tp = tp; loose_q[k].tex = (uint8_t)tex; loose_q[k].semi = (op & 2) != 0; loose_q[k].nearer = nearer;
+    loose_q[k].cx = (int)(uv[0] >> 16 & 63) * 16; loose_q[k].cy = (int)(uv[0] >> 22 & 511); loose_q[k].n = nv == 4 ? 6 : 3;
+    for (int j = 0; j < nv; j++) {
+        c[j].a[0] = tex ? (uint32_t)loose_q[k].cx | (uint32_t)loose_q[k].cy << 16 : 0;
+        c[j].a[1] = tex ? (tp & 31) : 0;
+        c[j].a[2] = (tex ? dp | HWF_TEX : 0) | (op & 2 ? HWF_SEMI : 0);
+        c[j].a[3] = tex ? lo[0] | lo[1] << 8 | hi[0] << 16 | hi[1] << 24 : 0;
+    }
+    static const uint8_t ord[6] = { 0, 1, 2, 1, 3, 2 };
+    for (int j = 0; j < loose_q[k].n; j++) loose_q[k].v[j] = c[ord[j]];
+    double ox, oy, h, w;
+    gte_proj_params(&ox, &oy, &h, &w);
+    const float m[12] = { (float)(h * w), 0, (float)ox, 0, 0, (float)h, (float)oy, 0, 0, 0, 1, 0 };
+    memcpy(loose_q[k].m, m, sizeof m);
+    const uint32_t end = pkt + 4 * (mem_r32(pkt) >> 24);
+    mem_w32(pkt + 4, LOOSE_WORD | k);
+    for (a = pkt + 8; a <= end; a += 4) mem_w32(a, 0);
+    return 1;
+}
+/* The first native piece since the last buffer swap starts a new picture. Without rooms (title screen, menus) so does the first one of
+   each list sent: those are layers, painted one over the other (backdrop + logo, then the children tumbling past). */
+static uint32_t room_flip; static int native_list, room_seen;
+int gpu_rooms_shown(void) { return room_seen && gpu_flips - room_flip <= 2; }
+void gpu_native_list(void) { native_list = 1; }   /* (hw.c) a list ends */
+static void native_new(void) {
+    static uint32_t f;
+    if (f != gpu_flips || (native_list && !gpu_rooms_shown())) { f = gpu_flips; hw_native_new(); }
+    native_list = 0;
+}
+static void loose_mark(uint32_t w) {
+    const unsigned k = w & 0xFFFFu;
+    if (!hw_s || k >= LOOSE_SLOTS || loose_q[k].addr != gpu_src_addr || !hw_room_on()) return;
+    native_new();
+    const uint32_t tp = loose_q[k].tp;
+    if (loose_q[k].tex) {   /* it leaves its texture page set, as any polygon */
+        g.tpx = (int)(tp & 15) * 64; g.tpy = (int)(tp >> 4 & 1) * 256; g.semi = (int)(tp >> 5 & 3);
+        g.tdepth = (int)(tp >> 7 & 3) > 2 ? 2 : (int)(tp >> 7 & 3);
+    }
+    const St st = cur_st();
+    if (glass_n) gpu_glass_flush();
+    float m[12];
+    for (int j = 0; j < 4; j++) {
+        m[j] = loose_q[k].m[j] + (float)g.offx * loose_q[k].m[8 + j];
+        m[4 + j] = loose_q[k].m[4 + j] + (float)g.offy * loose_q[k].m[8 + j];
+        m[8 + j] = loose_q[k].m[8 + j];
+    }
+    hw_loose_add(m, hw_flags(&st, 0, 0, 0, st.dither, 0) | OID_DECOR << 16, hw_tpage(&st, 0, 0), loose_q[k].v, loose_q[k].n, !loose_q[k].semi,
+                 loose_q[k].semi && st.semi == 2, loose_q[k].nearer, st.dx1, st.dy1, st.dx2, st.dy2);
+    if (loose_q[k].tex) hw_tex_read(g.tpx, g.tpy, g.tdepth, loose_q[k].cx, loose_q[k].cy);
 }
 static void room_mark(uint32_t w) {
     const unsigned k = w & 0xFFFFu;
     if (!hw_s || k >= ROOM_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;
-    const St st = cur_st();
+    if (room_q[k].two < 2) { room_flip = gpu_flips; room_seen = 1; }
+    native_new();
+    if (gpu_cmdlog) rt_logf("gp0: native model %d, kind %x, centre %.0f %.0f %.0f, packet %06x, area %d,%d-%d,%d off %d,%d\n", room_q[k].id, room_q[k].two, room_q[k].m[3], room_q[k].m[7], room_q[k].m[11], gpu_src_addr, g.dx1, g.dy1, g.dx2, g.dy2, g.offx, g.offy);
+    const int glass = room_q[k].gn + room_q[k].gsub;
+    St st = cur_st();
+    if (glass) {
+        if (glass_wr - room_q[k].gi > GLASS_IX) return;   /* its numbers are gone */
+        gpu_glass_flush();   /* see-through polygons further back: under these */
+        st.semi = 0;         /* each face has its own */
+    }
     float m[12];
     for (int j = 0; j < 4; j++) {
         m[j] = room_q[k].m[j] + (float)g.offx * room_q[k].m[8 + j];
         m[4 + j] = room_q[k].m[4 + j] + (float)g.offy * room_q[k].m[8 + j];
         m[8 + j] = room_q[k].m[8 + j];
     }
-    hw_room_add(room_q[k].id, m, hw_flags(&st, room_q[k].two < 2, 0, 0, st.dither, 0) | (room_q[k].two & HWR_OBJ ? (OID_DECOR | (room_q[k].two & HWR_ACTOR ? OID_ACTOR : 0)) << 16 : 0), hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
+    const uint32_t fl = hw_flags(&st, room_q[k].two < 2, 0, 0, st.dither, 0) | (room_q[k].two & HWR_OBJ ? (OID_DECOR | (room_q[k].two & HWR_ACTOR ? OID_ACTOR : 0)) << 16 : 0);
+    if (glass) {
+        hw_glass_add(room_q[k].id, m, fl, hw_tpage(&st, 0, 0), room_q[k].two, glass_ix + room_q[k].gi % GLASS_IX, room_q[k].gn, room_q[k].gsub, st.dx1, st.dy1, st.dx2, st.dy2);
+        g.semi = room_q[k].e1 & 3;   /* as the game's own packets would leave it */
+        if (room_q[k].e1 & 4) g.dither = 1;
+    } else hw_room_add(room_q[k].id, m, fl, hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
     hw_note_read(room_q[k].rd[0], room_q[k].rd[1], room_q[k].rd[2], room_q[k].rd[3]);
     if (occl_n) occl_emit(&st);
     hud_3d += 64;   /* the 3D scene has started (HUD protection) */
@@ -3982,6 +4093,7 @@ void gpu_gp0(uint32_t v) {
             if (op == 0x1F) g.irq = 1;
             if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
             if ((v & 0xFFFF0000u) == ROOM_WORD) room_mark(v);
+            if ((v & 0xFFFF0000u) == LOOSE_WORD) loose_mark(v);
             return;
         }
         g.fifo_need = cmd_len(v);

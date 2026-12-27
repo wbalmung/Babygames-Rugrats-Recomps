@@ -67,6 +67,11 @@ void gpu_backface_note(const int16_t sxy[3][2]);        /* gte.c NCLIP: this scr
 extern int gte_obj_backface;                           /* prop being drawn gets back faces (hooks.c dcls_run, tree backs) */
 /* native rooms (hooks.c room_native, gpu.c room_mark): m = GTE screen x * w, y * w, w; returns the packet's word */
 uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]);
+/* a polygon packet of the world made a native one in place (hw_loose_add): p = its corners in camera space, NULL = the ones the GTE
+   gave them. nearer: as hw_loose_add. 0 = left alone (a corner is not known) */
+int gpu_loose_poly(uint32_t pkt, const double (*p)[3], float nearer);
+/* its see-through faces (hw_glass_add); e1: bits 0-1 the semi mode its last face leaves behind, 4 = that face set dithering too */
+uint32_t gpu_glass_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4], const uint16_t *ix, int n, int nsub, int e1);
 #define GPU_MESH_COVER 16
 uint32_t gpu_mesh_put(int id, const float m[12], const float (*cover)[3][2], int n, uint32_t addr);   /* gpu.c: models kept on the GPU */
 int hooks_pkt_room(void);   /* hooks.c: this frame's draw packets still under the extra-faces budget */

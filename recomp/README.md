@@ -399,13 +399,16 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   renderer = 2`, F4 switches it while playing, `RUGRATS_NATIVEROOMS=0/1`; the usual GPU renderer is "GPU (legacy)" there): room pieces are read from the level data, kept as meshes on the GPU and
   sorted by a depth buffer, instead of being projected, split and sorted face by face by the game's code. Objects and
   pickup sprites are tested against that depth. Props and characters are drawn the same way (every character part is a
-  rigid model). The game still picks what is drawn, and see-through faces, shadows, sprites, the HUD, the posed parents
-  in the hub and Stu's crate are drawn as before. Needs `depthfix`. Known differences: texture packs are ignored on what is
-  drawn natively; a wall right at the camera can show where the game leaves it out, and is cut off at the lens instead of
+  rigid model), with their see-through faces (sorted back to front), and so are shadows, pickup sprites, particles and the
+  sky, the posed parents in the hub and the heads on Mini-Golf's player screen. The game still picks what is drawn, and
+  the HUD, 2D screens and props right at the camera are drawn as before. Needs `depthfix`. Known differences: texture packs are ignored on what is
+  drawn natively; from right below Stu a dark patch of his shorts shows on his thigh; a wall right at the camera can show where the game leaves it out, and is cut off at the lens instead of
   filling the screen; polygons over the PS1's size limit are drawn (a lamp post at the edge of the wide view in Reptar
   2010), unless one would fill much of the view: then the game draws that object. The CPU and SDL renderers ignore the
   option. Debug: `RUGRATS_NATIVEOBJ=0` = rooms only (a number over 1 = props from that distance only),
-  `RUGRATS_NATIVEOBJLOG=1`, `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = never left to the game),
+  `RUGRATS_NATIVEOBJLOG=1`, `RUGRATS_NATIVEGLASS=0` (see-through faces), `RUGRATS_NATIVELOOSE=0` (shadows, sprites, sky;
+  `RUGRATS_NATIVELOOSELOG=1` = which ones are left), `RUGRATS_NATIVENEAR=0` (props beside the camera),
+  `RUGRATS_NATIVEPOSED=0` (posed parents, Stu's crate), `RUGRATS_NATIVEICON=0` (Mini-Golf heads), `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = never left to the game),
   `RUGRATS_ACTORGAP=<units>` (default 24, how far characters are pulled in front of what they touch),
   `RUGRATS_GLASSBOX=0` turns off the quick bounding-box check of held glass (not only for native rooms; same picture).
 - **Hide objects behind walls** (part of Renderer Fixes; `opt.depthfix`). The game sorts room polygons by their

@@ -24,7 +24,14 @@ void hw_note_read(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1
 void hw_guard(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 int hw_deco(void) { return 0; }
 int hw_room_on(void) { return 0; }   /* native rooms: D3D11 only */
-int hw_room_set(int id, const HwRoomVert *v, int n, int nback) { (void)nback; (void)id; (void)v; (void)n; return 0; }
+void hw_native_new(void) { }
+void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomVert *v, int n, int solid, int sub, float nearer, int cx0, int cy0, int cx1, int cy1) {
+    (void)m; (void)flags; (void)tpw; (void)v; (void)n; (void)solid; (void)sub; (void)nearer; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+}
+void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, const uint16_t *ix, int n, int nsub, int cx0, int cy0, int cx1, int cy1) {
+    (void)id; (void)m; (void)flags; (void)tpw; (void)twosided; (void)ix; (void)n; (void)nsub; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+}
+int hw_room_set(int id, const HwRoomVert *v, int n, int nback, int nglass) { (void)nglass; (void)nback; (void)id; (void)v; (void)n; return 0; }
 void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1) {
     (void)id; (void)m; (void)flags; (void)tpw; (void)twosided; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
 }

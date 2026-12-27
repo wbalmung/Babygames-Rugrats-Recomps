@@ -319,6 +319,7 @@ static void dma_run(int ch) {
             addr = hdr & 0x7FFFFC;
             if (++guard > 0x40000) { rt_logf("DMA2 list loop\n"); break; }
         }
+        { void gpu_native_list(void); gpu_native_list(); }
         gpu_glass_flush();   /* see-through object faces held back for the hi-res picture (gpu.c glass_q) */
         dma_madr[ch] = 0xFFFFFF;
         {   /* RUGRATS_DMATIME=1 (debug): ms spent sending lists (packet parse + polygon setup), every 240 sends */

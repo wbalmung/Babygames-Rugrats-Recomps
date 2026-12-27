@@ -63,13 +63,21 @@ void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int
 typedef struct { float x, y, z, r, g, b, u, v; uint32_t a[4]; float pl[4]; } HwRoomVert;   /* a: clut, tpage, flags, uvlim as in HwVert;
    pl: not 0 = drawn only while the eye is on the negative side of this plane (bent quads) */
 int hw_room_on(void);
-int hw_room_set(int id, const HwRoomVert *v, int n, int nback);   /* id 0..HW_ROOMS-1, clockwise on screen = front; 0 = failed;
-   nback: the last vertices are back faces, drawn only with twosided 3 */
+int hw_room_set(int id, const HwRoomVert *v, int n, int nback, int nglass);   /* id 0..HW_ROOMS-1, clockwise on screen = front; 0 = failed;
+   nback: the last vertices are back faces, drawn only with twosided 3; nglass: after the n come this many of see-through faces */
 void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1);
 /* twosided: 0 / 1 = a room piece; HWR_OBJ = a native object (hooks.c obj_native), nearer by the room gap when sorted against
    the rooms; HWR_BACK = with its back faces, four gaps further away (as gpu.c RUGRATS_BACKZ); HWR_NEAR = near the camera:
    that gap is worked out per pixel, and it is stored in the object depth (oz); HWR_ACTOR = a character: a little nearer still */
-enum { HWR_BACK = 1, HWR_OBJ = 2, HWR_NEAR = 4, HWR_ACTOR = 8 };
+enum { HWR_BACK = 1, HWR_OBJ = 2, HWR_NEAR = 4, HWR_ACTOR = 8, HWR_GLASS = 16 /* set by hw_glass_add */, HWR_LOOSE = 32, HWR_SOLID = 64, HWR_FLAT = 128 /* and by hw_loose_add */,
+       HWR_BODY = 256, HWR_LOW = 512 /* a posed parent's body, and their legs: hidden behind the body up to 100 units in front of it (gpu.c POSED_LOW_GAP) */,
+       HWR_ICON = 1024 /* a 3D icon of the HUD or a menu: sorted within itself only */ };
+/* the see-through faces of a native object: n + nsub numbers of its glass vertices, back to front (the nsub last ones darken: semi mode 2) */
+void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, const uint16_t *ix, int n, int nsub, int cx0, int cy0, int cx1, int cy1);
+/* loose polygons of the world (shadows, sprites, particles): corners in camera space, m = the projection. solid = no semi
+   (writes the depth), sub = semi mode 2, nearer = camera units nearer than an object at the same depth, -1 = no depth at all (sky, overlays: over what is there) */
+void hw_native_new(void);   /* the next native piece starts a new picture: forget their depth */
+void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomVert *v, int n, int solid, int sub, float nearer, int cx0, int cy0, int cx1, int cy1);
 #define HW_ROOMS 4096
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);
 void hw_flush(void);
