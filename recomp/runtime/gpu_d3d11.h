@@ -40,7 +40,8 @@ enum {
 
 int hw_begin(int s);               /* create / resize the hi-res target at s x; 0 = not available */
 void hw_end(void);
-int hw_scale(void);                /* 0 when off */
+int hw_scale(void);
+int hw_target_h(void);   /* lines of VRAM the target covers from the top: 512, native renderer 256 */                /* 0 when off */
 int hw_samples_req(void);          /* MSAA samples asked for when the target was made (gpu_msaa then) */
 int hw_samples(void);              /* MSAA samples in use (1 = off; lower than asked when not supported), 0 = no target */
 /* add triangles (n multiple of 3) with the native drawing area clip (inclusive), sub = semi mode 2 pair,

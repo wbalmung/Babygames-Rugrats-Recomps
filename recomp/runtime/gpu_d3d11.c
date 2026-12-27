@@ -1020,6 +1020,35 @@ static void free_target(void) {
 }
 
 int hw_scale(void) { return S; }
+/* The target is shaped like the PS1's video memory, 1024 x 512. The game draws and shows its two pictures side by side in lines 0 to
+   239; below are textures, which the native renderer keeps in a store of its own (texstore.h). So there the target is the upper half:
+   half the graphics memory. Anything drawn or shown further down after all brings the whole height back (tall_need).
+   RUGRATS_HALFTARGET=0 = always the whole height; tests: 2 = the whole height comes back after RUGRATS_HALFTARGETAT (200) pictures, 3 = and there is no
+   memory for it */
+static int TH = 512, tall_need, tall_no, th_test;
+int hw_target_h(void) { return S ? TH : 512; }
+static int th_want(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_HALFTARGET"); th_test = e ? atoi(e) : 1; on = th_test != 0; }
+    return on && (!tall_need || tall_no) && st_on() ? 256 : 512;
+}
+void gpu_native_sync(void);
+static void th_check(void) {   /* between frames: another height? */
+    static int n, at;
+    if (!at) { const char *e = getenv("RUGRATS_HALFTARGETAT"); at = e && atoi(e) > 0 ? atoi(e) : 200; }
+    if (S && TH == 256 && th_test >= 2 && ++n == at) tall_need = 1;
+    if (!S || TH == th_want()) return;
+    const int s = S, was = TH;
+    gpu_native_sync();   /* the new target starts as a copy of VRAM */
+    hw_end();
+    hw_mark(0, 511);
+    if ((was == 256 && th_test == 3) || !hw_begin(s)) {   /* no memory for the whole height: stay with the half */
+        rt_logf("hwgpu: no whole target, staying with the upper half\n");
+        tall_no = 1;
+        free_target();
+        hw_begin(s);
+    }
+}
 int hw_samples_req(void) { return ns_req; }
 int hw_samples(void) { return S ? NS : 0; }
 
@@ -1060,7 +1089,8 @@ int hw_begin(int s) {
     }
 again:;
     D3D11_TEXTURE2D_DESC t = { 0 };
-    t.Width = 1024 * s; t.Height = 512 * s; t.MipLevels = 1; t.ArraySize = 1;
+    TH = th_want();
+    t.Width = 1024 * s; t.Height = (UINT)(TH * s); t.MipLevels = 1; t.ArraySize = 1;
     t.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     t.SampleDesc.Count = (UINT)n;
     t.Usage = D3D11_USAGE_DEFAULT;
@@ -1109,7 +1139,7 @@ again:;
     }
     NS = n;
     for (int k = 0; k < NSH; k++) *sh_slot(k) = NS > 1 ? sh_ms[k] : sh_ss[k];   /* MS builds with MSAA */
-    S = s; W = 1024 * s; H = 512 * s;
+    S = s; W = 1024 * s; H = TH * s;
     nverts = nruns = nsegs = ninst = ngidx = nloose = 0;
     rd_x0 = 1 << 30; rd_x1 = -1;
     /* start as a nearest-neighbour copy of the native VRAM */
@@ -1576,6 +1606,7 @@ static void later_now(int x0, int y0, int x1, int y1) {   /* the waiting ones th
     later_busy = 0;
 }
 void hw_blit_later(int x, int y, int w, int h) {
+    if (y >= TH) return;   /* not in the target */
     if (!hw_native_on() || !st_on() || x < 0 || y < 0 || x + w > 1024 || y + h > 512) { gpu_blit(x, y, w, h); return; }
     for (int i = 0; i < nlater; i++) if (later[i].x0 <= x && later[i].y0 <= y && later[i].x1 >= x + w - 1 && later[i].y1 >= y + h - 1) return;
     if (nlater == LATER_MAX) later_now(0, 0, 1023, 511);
@@ -1592,6 +1623,14 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
     }
     if (!dsv) dm = HW_DM_NONE;
     const int mesh = mesh_next;
+    if (cy1 >= TH && !(v[0].flags & HWF_BLIT)) {
+        float b[4];
+        tri_box(v, n, b);
+        if (mesh >= 0 ? cy0 >= TH : b[3] > (float)H + 1 && b[1] < (float)(cy1 + 1) * (float)S && dm != HW_DM_CLEAR) {
+            if (!tall_need) rt_logf("hwgpu: drawn below line %d (area %d..%d): the whole target from the next picture on\n", TH, cy0, cy1);
+            tall_need = 1;
+        }
+    }
     if (nverts + n > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     if (n > VB_MAX) return;
     int K = -1;
@@ -1638,7 +1677,7 @@ static int aniso_show(void) { static int z = -1; if (z < 0) z = getenv("RUGRATS_
 
 static void set_pass(int pass) {
     const int an = gpu_aniso();
-    struct { float rt[4]; uint32_t cfg[4]; float ex[4]; uint32_t cf2[4]; } c = { { 2.0f / W, 2.0f / H, 1.0f / S, 0.5f / S }, { (uint32_t)S, (uint32_t)pass, 0, 0 },
+    struct { float rt[4]; uint32_t cfg[4]; float ex[4]; uint32_t cf2[4]; } c = { { 2.0f / W, 2.0f / (512 * S), 1.0f / S, 0.5f / S }, { (uint32_t)S, (uint32_t)pass, 0, 0 },
                                                                  { gpu_room_obj_k(), 64.0f * S * gpu_depth_slope(), (float)gpu_room_obj_span(), gpu_floor_k() },
                                                                  { (uint32_t)(an > 1 ? an : 1), (uint32_t)aniso_show(), (uint32_t)gpu_propsort(), 0 } };
     { float pk = gpu_posed_k(); memcpy(&c.cf2[3], &pk, 4); }
@@ -1928,7 +1967,7 @@ void hw_flush(void) {
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &vsrv);
     tex_bind(ctx);
     ID3D11DeviceContext_RSSetState(ctx, rs);
-    D3D11_VIEWPORT vp = { 0, 0, (float)W, (float)H, 0, 1 };
+    D3D11_VIEWPORT vp = { 0, 0, (float)W, 512.0f * (float)S, 0, 1 };   /* all 512 lines also when the target has fewer (TH): same rounding of positions */
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
     ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_off, 0);
@@ -2189,7 +2228,8 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     if (sx + w > 1024 || sy + h > 512 || dx + w > 1024 || dy + h > 512) later_now(0, 0, 1023, 511);
     later_now(sx, sy, sx + w - 1, sy + h - 1); later_now(dx, dy, dx + w - 1, dy + h - 1);
     hw_flush();
-    copy_piece(sx, sy, dx, dy, w, h);
+    if (sy + h > TH || dy + h > TH) hw_blit_later(dx, dy, w, h);   /* part of it is not here: from VRAM, where gpu.c copies it now */
+    else copy_piece(sx, sy, dx, dy, w, h);
     hw_mark(dy, dy + h - 1);
     hw_touch(dx, dy, dx + w - 1, dy + h - 1);
 }
@@ -2337,7 +2377,7 @@ int hw_read_rgb32(int x, int y, int w, int h, uint32_t *out) {
 }
 const uint16_t *hw_readback(void) {
     if (!S) return NULL;
-    if (!rb_buf) rb_buf = malloc((size_t)W * H * 2);
+    if (!rb_buf) rb_buf = malloc((size_t)W * 512 * (size_t)S * 2);   /* callers count on the whole height */
     D3D11_MAPPED_SUBRESOURCE m;
     if (!rb_buf || !map_picture(&m)) return NULL;
     for (int y = 0; y < H; y++) {
@@ -2349,6 +2389,7 @@ const uint16_t *hw_readback(void) {
         }
     }
     ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+    for (int y = H; y < 512 * S; y++) for (int x = 0; x < W; x++) rb_buf[(size_t)y * W + x] = vram[(size_t)(y / S) * 1024 + x / S];
     return rb_buf;
 }
 
@@ -2357,6 +2398,11 @@ const uint16_t *hw_readback(void) {
    batched work first and waits for the GPU (used rarely: save states, scale changes, first read of a GPU-only area). */
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     if (!S || x0 > x1 || y0 > y1) return 0;
+    if (y1 >= TH) {   /* never only here: as it is */
+        for (int y = y0 > TH ? y0 : TH; y <= y1; y++) for (int x = x0; x <= x1; x++) out[y * 1024 + x] = vram[y * 1024 + x];
+        if (y0 >= TH) return 1;
+        y1 = TH - 1;
+    }
     later_now(x0, y0, x1, y1);
     hw_flush();
     if (!staging) {
@@ -2452,6 +2498,9 @@ static void gt_frame_end(void) {
 }
 
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
+    if (!S) return;
+    if (sy + h > TH && !tall_need) { tall_need = 1; rt_logf("hwgpu: shown below line %d (%d..%d): the whole target\n", TH, sy, sy + h - 1); }
+    th_check();
     if (!S) return;
     gt_frame_start();
     oc_read();

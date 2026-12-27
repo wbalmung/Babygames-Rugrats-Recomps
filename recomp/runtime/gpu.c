@@ -3898,7 +3898,7 @@ static void exec_fill(uint32_t *f) {
     movie_drop(x, y, x + w - 1, y + h - 1);
     if (hw_s) hw_guard(x, y, x + w - 1, y + h - 1);
     /* native renderer: the picture's clear happens on the GPU only, but for the spots whose native copy is kept (hot_r) */
-    const int gpu_only = w >= 256 && h >= 200 && x + w <= 1024 && y + h <= 512 && gpu_pic_on() && native_mode() == 2;
+    const int gpu_only = w >= 256 && h >= 200 && x + w <= 1024 && y + h <= hw_target_h() && gpu_pic_on() && native_mode() == 2;
     nl_set(x, y, x + w - 1, y + h - 1, gpu_only);
     if (hr.buf) { /* queued shadow work must not see the native fill early */
         if (x + w > 1024 || y + h > 512) gpu_hr_sync();

@@ -406,6 +406,7 @@ static void free_target(void) {
                     if (pipes[a][c][d][e]) { SDL_ReleaseGPUGraphicsPipeline(dev, pipes[a][c][d][e]); pipes[a][c][d][e] = NULL; }
 }
 
+int hw_target_h(void) { return 512; }
 int hw_scale(void) { return S; }
 int hw_samples_req(void) { return ns_req; }
 int hw_samples(void) { return !S ? 0 : F == 1 ? 1 : ns_req < F * F ? ns_req : F * F; }   /* samples per pixel */

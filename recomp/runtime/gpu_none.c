@@ -14,6 +14,7 @@
 /* ---- gpu_d3d11.c ---- */
 int hw_begin(int s) { (void)s; return 0; }
 void hw_end(void) {}
+int hw_target_h(void) { return 512; }
 int hw_scale(void) { return 0; }
 int hw_samples_req(void) { return 1; }
 int hw_samples(void) { return 0; }

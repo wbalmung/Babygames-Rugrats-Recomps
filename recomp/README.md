@@ -407,7 +407,9 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   (`RUGRATS_NATIVEMOVIE=0` = old). The pieces are put in order in a list of
   the renderer's own instead of the PS1 ordering table (`RUGRATS_NATIVELIST=0` = old). Characters' bones
   are followed without rounding (`RUGRATS_EXACTBONE=0` = old). The game's matrix routines run as plain arithmetic
-  with the same results in every renderer (`RUGRATS_MATMATH=0` = GTE, `2` = compare both).
+  with the same results in every renderer (`RUGRATS_MATMATH=0` = GTE, `2` = compare both). The picture it draws into covers
+  only the upper half of the PS1's video memory, where the game's two pictures are: half the graphics memory
+  (`RUGRATS_HALFTARGET=0` = all of it).
   Textures are worked out once, palette included, into a texture array of our own (`runtime/texstore.h`; `RUGRATS_NATIVETEX=0` = read them
   from the copy of the PS1's video memory, `RUGRATS_NATIVETEXLOG=1`), again only when the game changes them; that copy is only sent to the GPU
   for what shows video memory itself (movies) or was just drawn. Texture packs work on all of it. At the camera the game's own rules decide which faces of a prop are left out
