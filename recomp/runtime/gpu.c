@@ -3849,6 +3849,8 @@ static void exec_poly(uint32_t *f) {
     tri_hr_skip = 0;
 }
 
+#include "gpu_pic.h"   /* native 2D: text, HUD, menus, fades */
+
 static void exec_rect(uint32_t *f) {
     int op = f[0] >> 24;
     int tex = op & 4, semi_on = op & 2, raw = op & 1, sz = (op >> 3) & 3;
@@ -3881,12 +3883,18 @@ static void exec_fill(uint32_t *f) {
         if (nc != (f[0] & 0xFFFFFF)) c = rgb15(nc & 255, (nc >> 8) & 255, (nc >> 16) & 255, 0, 0, 0);
     }
     if (hw_s) hw_guard(x, y, x + w - 1, y + h - 1);
-    nl_set(x, y, x + w - 1, y + h - 1, 0);
+    /* native renderer: the picture's clear happens on the GPU only, but for the spots whose native copy is kept (hot_r) */
+    const int gpu_only = w >= 256 && h >= 200 && x + w <= 1024 && y + h <= 512 && gpu_pic_on() && native_mode() == 2;
+    nl_set(x, y, x + w - 1, y + h - 1, gpu_only);
     if (hr.buf) { /* queued shadow work must not see the native fill early */
         if (x + w > 1024 || y + h > 512) gpu_hr_sync();
         else guard_rect(x, y, x + w - 1, y + h - 1);
     }
-    for (int yy = 0; yy < h; yy++)
+    if (gpu_only) {
+        for (int i = 0; i < hot_n; i++)
+            for (int yy = hot_r[i][1] > y ? hot_r[i][1] : y; yy <= hot_r[i][3] && yy < y + h; yy++)
+                for (int xx = hot_r[i][0] > x ? hot_r[i][0] : x; xx <= hot_r[i][2] && xx < x + w; xx++) vram[yy * 1024 + xx] = c;
+    } else for (int yy = 0; yy < h; yy++)
         for (int xx = 0; xx < w; xx++)
             vram[((y + yy) & 511) * 1024 + ((x + xx) & 1023)] = c;
     cpu.cycles += (uint32_t)(w * h) / 16;
@@ -4094,6 +4102,7 @@ void gpu_gp0(uint32_t v) {
             if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
             if ((v & 0xFFFF0000u) == ROOM_WORD) room_mark(v);
             if ((v & 0xFFFF0000u) == LOOSE_WORD) loose_mark(v);
+            if ((v & 0xFFFF0000u) == PIC_WORD) pic_mark(v);
             return;
         }
         g.fifo_need = cmd_len(v);

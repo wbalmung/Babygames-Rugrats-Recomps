@@ -4919,10 +4919,24 @@ static void loose_link(void) {
         done = gpu_loose_poly(p, P, 0.5f);
     } else if (gte_dcls == DCLS_OBJ) done = gpu_loose_poly(p, NULL, 0);
     else if (gte_dcls == DCLS_NONE) done = gpu_loose_poly(p, NULL, -1);   /* the sky, the golf arrow: drawn in list order, as ever */
+    if (!done && gte_dcls == DCLS_NONE && !loose_shadow) done = gpu_pic_put(p);
     if (lg && !done && present_count % 100 == 0) rt_logf("f%u loose: left alone: code %02x, ra %08x, class %d, packet %06x\n", present_count, op, cpu.r[31], gte_dcls, p & 0xffffffu);
 }
-int rt_hook_80021f78(void) { loose_link(); return 0; }
-int rt_hook_8002214c(void) { loose_link(); return 0; }
+static void pic_link(void) { if (gte_dcls == DCLS_NONE && !loose_shadow) gpu_pic_put(cpu.r[5]); }   /* lines and dots */
+int rt_hook_80021f78(void) { loose_link(); pic_link(); return 0; }
+int rt_hook_8002214c(void) { loose_link(); pic_link(); return 0; }
+/* a chain of packets (a1 first, a2 last): the text of a screen, the wallpaper of the menus */
+int rt_hook_80022010(void) { if (gte_dcls == DCLS_NONE) gpu_pic_chain(cpu.r[5], cpu.r[6]); return 0; }
+/* the fade: a quad over the whole picture, put in the list a0 points at by the routine itself */
+void f_8001cf2c(void);
+int rt_hook_8001cf2c(void) {
+    static int in;
+    if (in) return 0;
+    const uint32_t list = cpu.r[4];
+    in = 1; f_8001cf2c(); in = 0;
+    gpu_pic_put(0x80000000u | (mem_r32(list) & 0xFFFFFF));
+    return 1;
+}
 int rt_hook_80010e14(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_80010e14, &in, DCLS_ROOM); }
 /* Pickup sprites: the game hides them behind walls only by painting nearer room faces over them. Native rooms are painted
    first, so there the sprites are depth tested like objects. Without native rooms nothing changes. */
