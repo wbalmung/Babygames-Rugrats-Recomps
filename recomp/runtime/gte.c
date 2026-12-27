@@ -274,8 +274,8 @@ void gte_proj_params(double *ox, double *oy, double *h, double *w) {   /* SX = h
 static struct { double r[9], t[3]; int16_t RT[3][3]; int32_t TR[3]; int ok; } XM;
 int gte_exact(const double r[9], const double t[3]) {
     XM.ok = 0;
-    for (int i = 0; i < 9; i++) if (fabs(r[i] - RT[i / 3][i % 3]) > 4) return 0;
-    for (int i = 0; i < 3; i++) if (fabs(t[i] - TR[i]) > 8) return 0;
+    for (int i = 0; i < 9; i++) if (fabs(r[i] - RT[i / 3][i % 3]) > 16) return 0;   /* a bone far down the chain: 1 for each before it */
+    for (int i = 0; i < 3; i++) if (fabs(t[i] - TR[i]) > 32) return 0;
     memcpy(XM.r, r, sizeof XM.r); memcpy(XM.t, t, sizeof XM.t); memcpy(XM.RT, RT, sizeof RT); memcpy(XM.TR, TR, sizeof TR);
     return XM.ok = 1;
 }
@@ -626,6 +626,8 @@ void gte_op(uint32_t op) {
         break;
     }
 }
+
+#include "matmath.h"
 
 /* ---- save state (savestate.c) ---------------------------------------- */
 #include "savestate.h"

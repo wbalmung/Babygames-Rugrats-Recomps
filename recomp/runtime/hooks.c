@@ -5965,19 +5965,24 @@ int rt_hook_8003205c(void) {
    beyond 32767 units, where the game halves the distance first. Nearby that is up to 2 pixels at 9x: parts shift against each
    other as the camera moves. RUGRATS_EXACTMAT=0 = the rounded one, RUGRATS_EXACTMATLOG=1 = refusals. */
 int gte_exact(const double r[9], const double t[3]);
+int gte_bone(uint32_t at, double r[9], double d[3]);   /* matmath.h */
 static void exact_mat(uint32_t cam, uint32_t m, int room, const double pos[3]) {
     static int on = -1, lg;
     if (on < 0) { const char *e = getenv("RUGRATS_EXACTMAT"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_EXACTMATLOG") != NULL; }
     if (!on || !opt.native_rooms) return;
-    double c[9], d[3], r[9], t[3];
+    double c[9], d[3], r[9], t[3], o[9], bd[3] = { 0, 0, 0 };
+    if (!room) {   /* a bone: the chain that led to it without rounding too. A scaled character: only its place */
+        const int part = cpu.r[31] == 0x80032284u;
+        if (!gte_bone(part ? cpu.r[17] : m, o, bd) || part && m != cpu.r[17]) for (int i = 0; i < 9; i++) o[i] = (int16_t)mem_r16(m + 2 * (uint32_t)i);
+    }
     for (int i = 0; i < 9; i++) c[i] = (int16_t)mem_r16(cam + 0x20 + 2 * (uint32_t)i);
-    for (int i = 0; i < 3; i++) d[i] = pos[i] - (int32_t)mem_r32(cam + 0x14 + 4 * (uint32_t)i);
+    for (int i = 0; i < 3; i++) d[i] = pos[i] + bd[i] - (int32_t)mem_r32(cam + 0x14 + 4 * (uint32_t)i);
     for (int i = 0; i < 3; i++) {
         t[i] = (c[3 * i] * d[0] + c[3 * i + 1] * d[1] + c[3 * i + 2] * d[2]) / 4096;
         for (int j = 0; j < 3; j++) {
             if (room) { r[3 * i + j] = c[3 * i + j]; continue; }
             r[3 * i + j] = 0;
-            for (int k = 0; k < 3; k++) r[3 * i + j] += c[3 * i + k] * (int16_t)mem_r16(m + 2 * (uint32_t)(3 * j + k)) / 4096;
+            for (int k = 0; k < 3; k++) r[3 * i + j] += c[3 * i + k] * o[3 * j + k] / 4096;
         }
     }
     if (!gte_exact(r, t) && lg) {
