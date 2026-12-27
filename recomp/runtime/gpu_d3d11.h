@@ -71,7 +71,8 @@ void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int tw
    that gap is worked out per pixel, and it is stored in the object depth (oz); HWR_ACTOR = a character: a little nearer still */
 enum { HWR_BACK = 1, HWR_OBJ = 2, HWR_NEAR = 4, HWR_ACTOR = 8, HWR_GLASS = 16 /* set by hw_glass_add */, HWR_LOOSE = 32, HWR_SOLID = 64, HWR_FLAT = 128 /* and by hw_loose_add */,
        HWR_BODY = 256, HWR_LOW = 512 /* a posed parent's body, and their legs: hidden behind the body up to 100 units in front of it (gpu.c POSED_LOW_GAP) */,
-       HWR_ICON = 1024 /* a 3D icon of the HUD or a menu: sorted within itself only */ };
+       HWR_ICON = 1024 /* a 3D icon of the HUD or a menu: sorted within itself only */,
+       HWR_PICK = 2048 /* solid, but only the faces listed (hw_glass_add): n front ones, nsub back ones */ };
 /* the see-through faces of a native object: n + nsub numbers of its glass vertices, back to front (the nsub last ones darken: semi mode 2) */
 void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, const uint16_t *ix, int n, int nsub, int cx0, int cy0, int cx1, int cy1);
 /* loose polygons of the world (shadows, sprites, particles): corners in camera space, m = the projection. solid = no semi

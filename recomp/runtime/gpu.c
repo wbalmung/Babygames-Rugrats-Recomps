@@ -2027,10 +2027,10 @@ static void room_mark(uint32_t w) {
     if (room_q[k].two < 2) { room_flip = gpu_flips; room_seen = 1; }
     native_new();
     if (gpu_cmdlog) rt_logf("gp0: native model %d, kind %x, centre %.0f %.0f %.0f, packet %06x, area %d,%d-%d,%d off %d,%d\n", room_q[k].id, room_q[k].two, room_q[k].m[3], room_q[k].m[7], room_q[k].m[11], gpu_src_addr, g.dx1, g.dy1, g.dx2, g.dy2, g.offx, g.offy);
-    const int glass = room_q[k].gn + room_q[k].gsub;
+    const int list = room_q[k].gn + room_q[k].gsub, glass = list && !(room_q[k].two & HWR_PICK);
+    if (list && glass_wr - room_q[k].gi > GLASS_IX) return;   /* its numbers are gone */
     St st = cur_st();
     if (glass) {
-        if (glass_wr - room_q[k].gi > GLASS_IX) return;   /* its numbers are gone */
         gpu_glass_flush();   /* see-through polygons further back: under these */
         st.semi = 0;         /* each face has its own */
     }
@@ -2041,10 +2041,10 @@ static void room_mark(uint32_t w) {
         m[8 + j] = room_q[k].m[8 + j];
     }
     const uint32_t fl = hw_flags(&st, room_q[k].two < 2, 0, 0, st.dither, 0) | (room_q[k].two & HWR_OBJ ? (OID_DECOR | (room_q[k].two & HWR_ACTOR ? OID_ACTOR : 0)) << 16 : 0);
-    if (glass) {
+    if (list) {
         hw_glass_add(room_q[k].id, m, fl, hw_tpage(&st, 0, 0), room_q[k].two, glass_ix + room_q[k].gi % GLASS_IX, room_q[k].gn, room_q[k].gsub, st.dx1, st.dy1, st.dx2, st.dy2);
-        g.semi = room_q[k].e1 & 3;   /* as the game's own packets would leave it */
-        if (room_q[k].e1 & 4) g.dither = 1;
+        if (glass) g.semi = room_q[k].e1 & 3;   /* as the game's own packets would leave it */
+        if (glass && room_q[k].e1 & 4) g.dither = 1;
     } else hw_room_add(room_q[k].id, m, fl, hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
     hw_note_read(room_q[k].rd[0], room_q[k].rd[1], room_q[k].rd[2], room_q[k].rd[3]);
     if (occl_n) occl_emit(&st);

@@ -4424,7 +4424,7 @@ static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 or
    polygons that belong to no model (loose_link).
    RUGRATS_NATIVEOBJ: 0 = off, 1 = all, more = only props at least that many camera units away. Faces: hooks.c pair_panel; colours at model + 0x18. */
 enum { NOBJ_FIRST = 2048, NOBJ_N = HW_ROOMS - NOBJ_FIRST, NOBJ_FACES = 1024, NOBJ_OUT = -1 };   /* NOBJ_OUT: a clockwise face's (a - b) x (c - b) points into the model (y down, z away) */
-static struct { uint32_t addr, mod, frame; uint64_t sum; int state, nv, r, rd[4], semi, solid, builds, layers; uint8_t held; } nobj[NOBJ_N];   /* state: as nroom; r: furthest vertex */
+static struct { uint32_t addr, mod, frame; uint64_t sum; int state, nv, r, rd[4], semi, solid, builds, layers, nt, nf; uint16_t *tri; uint8_t held; } nobj[NOBJ_N];   /* state: as nroom; r: furthest vertex; tri: face * 2 + half of each solid triangle, nf front ones of nt */
 static int nobj_size(int type) { return type == 0x34 || type == 0x24 || type == 0x3c || type == 0x2c ? 0x18 : type == 0x30 || type == 0x20 || type == 0x28 || type == 0x38 ? 0x0c : 0; }
 static double nobj_cross(const double a[2], const double b[2], const double c[2]) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
 static int nobj_flat(const HwRoomVert *A, const HwRoomVert *B) {   /* two triangles on one plane, facing the same way, that overlap */
@@ -4520,6 +4520,7 @@ static int nobj_glass(uint32_t fl, int tex, uint32_t mod) { return fl & 0x80 || 
 static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else why not */
     static HwRoomVert fr[NOBJ_FACES * 12 + NOBJ_FACES * 12 + NOBJ_FACES * 6], bk[NOBJ_FACES * 12], gl[NOBJ_FACES * 6];
     static int own[NOBJ_FACES * 6], gown[NOBJ_FACES * 2];
+    static uint16_t half[2][NOBJ_FACES * 4];   /* nobj[].tri: front, back */
     static int8_t pri[NOBJ_FACES];
     nobj[k].semi = 0;
     const uint32_t vt = mem_r32(m + 0x14), ct = mem_r32(m + 0x18);
@@ -4595,13 +4596,14 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
                 for (int s = 0; s < 2; s++) for (int j = 0; j < 12; j++) {
                     HwRoomVert q = v[ord[j / 6][j % 6]];
                     for (int x = 0; x < 4; x++) q.pl[x] = s ? -pl[x] : pl[x];
+                    half[s][(s ? nb : n) / 3] = (uint16_t)(face * 2 + j % 6 / 3);
                     if (s) bk[nb++] = q; else { own[n / 3] = face; fr[n++] = q; }
                 }
                 continue;
             }
             for (int s = 0; s < 2; s++) for (int j = 0; j < (c == 4 ? 6 : 3); j++) {
-                if (!s || fl & 1) { own[n / 3] = face; fr[n++] = v[ord[s][j]]; }
-                else bk[nb++] = v[ord[s][j]];
+                if (!s || fl & 1) { half[0][n / 3] = (uint16_t)(face * 2 + j / 3); own[n / 3] = face; fr[n++] = v[ord[s][j]]; }
+                else { half[1][nb / 3] = (uint16_t)(face * 2 + j / 3); bk[nb++] = v[ord[s][j]]; }
             }
         }
     }
@@ -4614,6 +4616,11 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
     memmove(fr + n + nb, fr + n, (size_t)ng * sizeof *gl);
     memcpy(fr + n, bk, (size_t)nb * sizeof *bk);
     nobj[k].solid = n > 0;
+    nobj[k].nf = n / 3; nobj[k].nt = (n + nb) / 3;
+    free(nobj[k].tri);
+    if (!(nobj[k].tri = malloc((size_t)(nobj[k].nt + 1) * sizeof *nobj[k].tri))) return "no memory";
+    memcpy(nobj[k].tri, half[0], (size_t)n / 3 * sizeof *nobj[k].tri);
+    memcpy(nobj[k].tri + n / 3, half[1], (size_t)nb / 3 * sizeof *nobj[k].tri);
     return hw_room_set(NOBJ_FIRST + k, fr, n + nb, nb, ng) ? NULL : "no buffer";
 }
 static int near_pass;              /* (below) object at the lens the game never drew this close: its rules for single faces */
@@ -4672,35 +4679,89 @@ static int nobj_blocks(uint32_t m, int nv, const double r[9], const double t[3],
         }
     }
 }
-/* An object let through the near cull (near_pass): 1 = a face turned to the camera reaches the lens (near_face's test). The game's
-   rules decide then: those faces are left out, and all of it once the camera is inside (near_begin). */
-static int nobj_lens(uint32_t m, const double r[9], const double t[3], double ox, double oy, double h, double w) {
+/* Which faces of an object at the camera are drawn, by the game's rules (near_face, gpu.c clamp_draw). A bit per half of each face
+   in nobj_drop: 1, 2 = left out. near: it was let through the near cull (near_pass): a face with a corner nearer than 48 or pinned
+   at the GTE's screen limit is left out, all of them once the camera is inside (near_hide; the counts for that go on). big: it
+   would fill much of the view (nobj_blocks): a triangle over the PS1's size limit is left out if it covers the middle of the view,
+   where the player stands, or has a corner nearer than 1000 with none pinned. Returns 1 when something is left out. */
+static uint8_t nobj_drop[NOBJ_FACES];
+static void near_count(int lens, int kept);
+static int nobj_middle(const double *A, const double *B, const double *C, double ox, double oy, double h, double w) {   /* the triangle covers the view centre or 60 lines below it */
+    for (int c = 0; c < 2; c++) {
+        const double d[3] = { -ox / (h * w), (60 * c - oy) / h, 1 };
+        double s[3], sum = 0;
+        for (int e = 0; e < 3; e++) {
+            const double *a = e == 0 ? A : e == 1 ? B : C, *b = e == 0 ? B : e == 1 ? C : A;
+            s[e] = d[0] * (a[1] * b[2] - a[2] * b[1]) + d[1] * (a[2] * b[0] - a[0] * b[2]) + d[2] * (a[0] * b[1] - a[1] * b[0]);
+            sum += s[e];
+        }
+        if (!((s[0] >= 0 && s[1] >= 0 && s[2] >= 0) || (s[0] <= 0 && s[1] <= 0 && s[2] <= 0)) || sum == 0) continue;
+        if ((s[0] * C[2] + s[1] * A[2] + s[2] * B[2]) / sum > 0) return 1;   /* in front of the camera */
+    }
+    return 0;
+}
+static int nobj_pick(uint32_t m, const double r[9], const double t[3], double ox, double oy, double h, double w, int near, int big) {
     const uint32_t vt = mem_r32(m + 0x14);
+    int any = 0, face = 0, nl = 0, nk = 0;
     for (uint32_t p = mem_r32(m + 0x1c);;) {
         const uint32_t g = mem_r32(p);
         const int type = (int)(g & 0xffff), cnt = (int)(g >> 16), sz = nobj_size(type), nv = type & 8 ? 4 : 3;
-        if (type == 0xff || !sz) return 0;
+        if (type == 0xff || !sz) break;
         p += 4;
-        for (int f = 0; f < cnt; f++, p += (uint32_t)sz) {
+        for (int f = 0; f < cnt && face < NOBJ_FACES; f++, p += (uint32_t)sz, face++) {
             const uint32_t ix = mem_r32(p + 4);
             double P[4][3];
-            int lens = 0;
+            int sx[4], sy[4], pin[4], lens = 0, pins = 0, close = 0;
             for (int i = 0; i < nv; i++) {
                 const uint32_t v = vt + 8 * (ix >> (8 * i) & 255);
                 const double x = (int16_t)mem_r16(v), y = (int16_t)mem_r16(v + 2), z = (int16_t)mem_r16(v + 4);
                 for (int j = 0; j < 3; j++) P[i][j] = (r[3 * j] * x + r[3 * j + 1] * y + r[3 * j + 2] * z) / 4096 + t[j];
-                const double sx = P[i][2] > 1 ? h * w * P[i][0] / P[i][2] + ox : 9999, sy = P[i][2] > 1 ? h * P[i][1] / P[i][2] + oy : 9999;
-                lens |= P[i][2] < 48 || sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023;
+                const double q = P[i][2] * 2 > h ? h / P[i][2] : 131071 / 65536.0;   /* the GTE's division stops at 2 */
+                const double X = floor(P[i][0] * w * q + ox), Y = floor(P[i][1] * q + oy);
+                sx[i] = X < -1024 ? -1024 : X > 1023 ? 1023 : (int)X; sy[i] = Y < -1024 ? -1024 : Y > 1023 ? 1023 : (int)Y;
+                pin[i] = sx[i] <= -1024 || sx[i] >= 1023 || sy[i] <= -1024 || sy[i] >= 1023 || P[i][2] < 1;
+                pins |= pin[i]; lens |= pin[i] || P[i][2] < 48; close |= P[i][2] < 1000;
             }
-            const double *A = P[0], *B = P[1], *C = P[2];
-            if (lens && (mem_r32(p) & 1 || A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]) > 0)) return 1;
+            int d = 0;
+            if (near) {
+                if (mem_r32(p) & 1 || (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]) > 0) { if (lens) nl++; else nk++; }
+                if (lens || near_hide) d = 3;
+            }
+            for (int s = 0; big && s < nv - 2; s++) {
+                int x0 = sx[s], x1 = x0, y0 = sy[s], y1 = y0;
+                for (int j = s + 1; j < s + 3; j++) {
+                    if (sx[j] < x0) x0 = sx[j]; if (sx[j] > x1) x1 = sx[j];
+                    if (sy[j] < y0) y0 = sy[j]; if (sy[j] > y1) y1 = sy[j];
+                }
+                if (x1 - x0 <= 1023 && y1 - y0 <= 511) continue;
+                const int mid = nobj_middle(P[s], P[s + 1], P[s + 2], ox, oy, h, w);
+                if (pins ? (pin[s] | pin[s + 1] | pin[s + 2]) && mid : close || mid) d |= 1 << s;
+            }
+            if (nv == 3 && d & 1) d = 3;
+            nobj_drop[face] = (uint8_t)d;
+            any |= d;
         }
     }
+    if (near) near_count(nl, nk);
+    return any != 0;
+}
+/* the faces of object k that nobj_pick kept, as a list for the GPU (HWR_PICK): the front ones, then the back ones */
+static int nobj_list(int k, int back) {
+    static uint16_t ix[NOBJ_FACES * 24];
+    int c[2] = { 0, 0 }, o = 0;
+    for (int i = 0; i < nobj[k].nt; i++) {
+        const int b = i >= nobj[k].nf, x = nobj[k].tri[i];
+        if (b && !back || nobj_drop[x >> 1] >> (x & 1) & 1) continue;
+        for (int j = 0; j < 3; j++) ix[o++] = (uint16_t)(3 * i + j);
+        c[b] += 3;
+    }
+    rp_ix = ix; rp_n = c[0]; rp_sub = c[1]; rp_e1 = 0;
+    return o;
 }
 /* The see-through faces of a model, back to front as the game's ordering table has them: by its key (average depth of the first
    three corners / 8, flags 8 and 0x10 one step nearer / further), at the same key the later face first. They go in as one packet
    at their average key, so other see-through things (shadows, sprites) keep their place before or behind them. */
-static void obj_glass(int k, uint32_t m, const double r[9], const double t[3], const float mt[12], int two) {
+static void obj_glass(int k, uint32_t m, const double r[9], const double t[3], const float mt[12], int two, int pick) {
     static double P[256][3];
     static struct { int key, i, v, c, sub, e1; } f[NOBJ_FACES], x;
     static uint16_t ix[NOBJ_FACES * 6];
@@ -4721,15 +4782,16 @@ static void obj_glass(int k, uint32_t m, const double r[9], const double t[3], c
             const uint32_t fl = mem_r32(p), i = mem_r32(p + 4);
             if (!nobj_glass(fl, type & 4, nobj[k].mod)) continue;
             const double *A = P[i & 255], *B = P[i >> 8 & 255], *C = P[i >> 16 & 255];
-            const int at = v;
+            const int d = pick ? nobj_drop[face] : 0, at = v + (d == 1 ? 3 : 0);
             v += c;
+            if (d == 3) continue;
             if (!(fl & 1) && !gte_obj_backface &&
                 A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]) <= 0) continue;
             const uint32_t mode = (type & 4 ? mem_r32(p + 16) >> 21 | nobj[k].mod : fl >> 5) & 3;
             int key = (int)((A[2] + B[2] + C[2]) * zsf / 4096) >> 3;
             key += fl & 0x10 ? 1 : fl & 8 ? -1 : 0;
             f[n].key = key < 0 ? 0 : key > ROOM_KEY - 1 ? ROOM_KEY - 1 : key;
-            f[n].i = face; f[n].v = at; f[n].c = c; f[n].sub = mode == 2; f[n].e1 = (int)mode | (type & 4 ? 0 : 4);
+            f[n].i = face; f[n].v = at; f[n].c = d ? 3 : c; f[n].sub = mode == 2; f[n].e1 = (int)mode | (type & 4 ? 0 : 4);
             sum += f[n++].key;
         }
     }
@@ -4805,15 +4867,9 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
         if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x left to the game: %s, z %.0f, radius %d\n", present_count, m, nobj[k].state < 0 ? "not a mesh we know" : "far end", t[2], nobj[k].r);
         return 0;
     }
-    if (near_pass && (near_hide || nobj_lens(m, r, t, ox, oy, h, w))) {
-        if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x at the lens, left to the game%s\n", present_count, m, near_hide ? " (hidden)" : "");
-        return 0;
-    }
     nobj[k].held = t[2] - nobj[k].r < 2048 && nobj_blocks(m, nobj[k].nv, r, t, ox, oy, h, w, nobj[k].held);
-    if (nobj[k].held) {
-        if (lg && present_count % 100 == 0) rt_logf("f%u native objects: %08x would fill the view, left to the game\n", present_count, m);
-        return 0;
-    }
+    const int pick = (near_pass || nobj[k].held) && nobj_pick(m, r, t, ox, oy, h, w, near_pass, nobj[k].held);
+    if (lg && pick && present_count % 100 == 0) rt_logf("f%u native objects: %08x at the lens%s%s, some faces left out\n", present_count, m, near_pass && near_hide ? ", hidden" : "", nobj[k].held ? ", would fill the view" : "");
     float mt[12];
     for (int j = 0; j < 4; j++) {
         const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
@@ -4822,13 +4878,15 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
     if (lg && t[2] - nobj[k].r < 160 && present_count % 100 == 0) rt_logf("f%u native objects: at the lens: %08x, centre %.0f %.0f %.0f, radius %d, %s, seen by the game at %08x\n", present_count, m, t[0], t[1], t[2], nobj[k].r, bone ? "bone" : "prop", cpu.r[16]);
     const int two = HWR_OBJ | (gte_obj_backface ? HWR_BACK : 0) | (t[2] - nobj[k].r < 16384 ? HWR_NEAR : 0) | (bone && gte_oid_fixed != 4092u ? HWR_ACTOR : 0) |
                     (gte_oid_fixed == 4093u ? HWR_BODY : gte_oid_fixed == 4092u ? HWR_LOW : 0);
+    const int solid = nobj[k].solid && (!pick || nobj_list(k, gte_obj_backface)), as = pick ? two | HWR_PICK : two;
     if (lg && present_count % 100 == 0) rt_logf("f%u native objects: drew %08x, list %08x, class %d, centre %.0f %.0f %.0f, caller %08x, solid %d\n", present_count, m, cpu.r[5], gte_dcls, t[0], t[1], t[2], cpu.r[31], nobj[k].solid);
     int gpu_rooms_shown(void);
-    if ((icon || !gpu_rooms_shown()) && nobj[k].solid) {   /* a HUD or menu icon, or no rooms (title screen): at its own place among the 2D packets, a step behind its see-through faces */
+    if ((icon || !gpu_rooms_shown()) && solid) {   /* a HUD or menu icon, or no rooms (title screen): at its own place among the 2D packets, a step behind its see-through faces */
         const int key = (int)(t[2] * 3 * (int32_t)gte_read(61) / 4096) / 8 + 1;
-        room_packet_at(key < 1 ? 1 : key > ROOM_KEY - 1 ? ROOM_KEY - 1 : key, NOBJ_FIRST + k, mt, icon ? (two & ~HWR_NEAR) | HWR_ICON : two, nobj[k].rd);
-    } else if (nobj[k].solid) room_packet(NOBJ_FIRST + k, mt, two, nobj[k].rd);
-    if (nobj[k].semi && glass_native()) { obj_glass(k, m, r, t, mt, two); return 1; }
+        room_packet_at(key < 1 ? 1 : key > ROOM_KEY - 1 ? ROOM_KEY - 1 : key, NOBJ_FIRST + k, mt, icon ? (as & ~HWR_NEAR) | HWR_ICON : as, nobj[k].rd);
+    } else if (solid) room_packet(NOBJ_FIRST + k, mt, as, nobj[k].rd);
+    rp_n = rp_sub = 0;
+    if (nobj[k].semi && glass_native()) { obj_glass(k, m, r, t, mt, two, pick); return 1; }
     return 1 + nobj[k].semi;
 }
 /* Loose polygons (native renderer): shadows, pickup sprites, particles. The game links them with 80021f78 (a0 key, a1 packet) or
@@ -5068,6 +5126,9 @@ static struct { uint32_t obj, frame; int kept, lens, hidden; } near_tab[16];
    and a stray far face is left floating (counter-top wedge). Hide the whole object once lens faces outnumber the drawn
    ones; show it again once fewer than a third are at the lens (hysteresis: no flicker at the switch). The counts keep
    running while it is hidden (faces are set up and counted, then dropped). */
+static void near_count(int lens, int kept) {   /* the native renderer's faces (nobj_pick) */
+    if (near_slot >= 0) { near_tab[near_slot].lens += lens; near_tab[near_slot].kept += kept; }
+}
 static void near_begin(uint32_t obj) {
     int k = -1, old = 0;
     for (int i = 0; i < 16; i++) {

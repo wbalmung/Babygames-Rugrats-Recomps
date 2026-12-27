@@ -662,6 +662,7 @@ static ID3D11PixelShader *ps_room[2], *ps_roomz[2];   /* ps_main / ps_pw with NR
 static ID3D11PixelShader *ps_objc[2], *ps_objo[2];    /* native objects near the camera: colour, object depth (ps_owe with NR) */
 static ID3D11InputLayout *layout_r;
 static ID3D11RasterizerState *rs_r[2];                /* [1]: back faces too */
+static ID3D11RasterizerState *rs_rb[2]; static int rs_rb_s, room_bias;   /* the same with the slope bias of rs_w (room_row) */
 static struct { ID3D11Buffer *b; int n, nback, nglass; } rooms[HW_ROOMS];
 #define GIDX_MAX 65536
 static uint16_t gidx[GIDX_MAX];                        /* the batch's see-through faces (hw_glass_add); insts gi, gn, gsub */
@@ -1177,13 +1178,14 @@ void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int t
         D3D11_BUFFER_DESC d = { sizeof gidx, D3D11_USAGE_DYNAMIC, D3D11_BIND_INDEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
         if (FAILED(ID3D11Device_CreateBuffer(dev, &d, NULL, &gib))) { gib = NULL; return; }
     }
-    for (int i = 0; i < n + nsub; i++) if (ix[i] >= rooms[id].nglass) return;
+    const int pick = twosided & HWR_PICK, top = pick ? rooms[id].n : rooms[id].nglass;
+    for (int i = 0; i < n + nsub; i++) if (ix[i] >= top) return;
     /* the batch is drawn here when anything is full, not inside hw_room_add: the numbers must be in the same one */
     if (ngidx + n + nsub > GIDX_MAX || ninst >= INST_MAX || nverts + 6 > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     memcpy(gidx + ngidx, ix, (size_t)(n + nsub) * sizeof *ix);
     glass_i = ngidx; glass_c = n; glass_s = nsub;
     ngidx += n + nsub;
-    hw_room_add(id, m, flags, tpw, twosided | HWR_GLASS, cx0, cy0, cx1, cy1);
+    hw_room_add(id, m, flags, tpw, pick ? twosided : twosided | HWR_GLASS, cx0, cy0, cx1, cy1);
     glass_i = glass_c = glass_s = 0;
 }
 void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomVert *v, int n, int solid, int sub, float nearer, int cx0, int cy0, int cx1, int cy1) {
@@ -1243,17 +1245,21 @@ static void draw_room(int i, int z) {
     ID3D11DeviceContext_VSSetConstantBuffers(ctx, 1, 1, &cb_m);
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 1, 1, &cb_m);
     ID3D11DeviceContext_PSSetShader(ctx, z == 1 ? ps_roomz[k] : z == 2 ? ps_objo[k] : close ? ps_objc[k] : ps_room[k], NULL, 0);
-    ID3D11DeviceContext_RSSetState(ctx, rs_r[two == HWR_BACK || two & HWR_GLASS]);
+    ID3D11DeviceContext_RSSetState(ctx, (room_bias ? rs_rb : rs_r)[two == HWR_BACK || two & HWR_GLASS]);
     if (loose) ID3D11DeviceContext_Draw(ctx, (UINT)insts[in].gn, (UINT)insts[in].gi);
     else if (two & HWR_GLASS) {   /* sorted and turned by hooks.c glass_order; z = the part: 0 or the darkening one (-1) */
         const UINT c = (UINT)(z ? insts[in].gsub : insts[in].gn);
         ID3D11DeviceContext_IASetIndexBuffer(ctx, gib, DXGI_FORMAT_R16_UINT, 0);
         if (c) ID3D11DeviceContext_DrawIndexed(ctx, c, (UINT)(insts[in].gi + (z ? insts[in].gn : 0)), rooms[id].n);
+    } else if (two & HWR_PICK) {
+        ID3D11DeviceContext_IASetIndexBuffer(ctx, gib, DXGI_FORMAT_R16_UINT, 0);
+        if (insts[in].gn) ID3D11DeviceContext_DrawIndexed(ctx, (UINT)insts[in].gn, (UINT)insts[in].gi, 0);
     } else if (nfr) ID3D11DeviceContext_Draw(ctx, (UINT)nfr, 0);
     if (obj && two & HWR_BACK && !(two & HWR_GLASS) && rooms[id].nback) {
         memcpy(&insts[in].flags[2], &bo, 4);
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
-        ID3D11DeviceContext_Draw(ctx, (UINT)rooms[id].nback, (UINT)nfr);
+        if (!(two & HWR_PICK)) ID3D11DeviceContext_Draw(ctx, (UINT)rooms[id].nback, (UINT)nfr);
+        else if (insts[in].gsub) ID3D11DeviceContext_DrawIndexed(ctx, (UINT)insts[in].gsub, (UINT)(insts[in].gi + insts[in].gn), 0);
     }
     stride = sizeof(HwVert);
     ID3D11DeviceContext_IASetInputLayout(ctx, layout);
@@ -1535,6 +1541,50 @@ static void oc_draw(int base) {
 }
 
 static void gt_begin(void), gt_end(void);
+/* A row of native pieces (solid ones in a run) that starts on empty depth: its rooms first, then their depth once more, pushed back
+   by its own change over gpu_depth_slope() native pixels, as the old room depth has it (rs_w). So what stands against a wall seen
+   from a sharp angle does not sink into it (the stair banister in "Let There Be Light"), while the rooms among themselves stay
+   exact. Returns the end of the row: its rooms are done up to there. RUGRATS_NATIVESLOPE=0 = off */
+static int room_row(int i) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_NATIVESLOPE"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || gpu_depth_slope() <= 0) return i;
+    int e = i, nr = 0;
+    for (; e < nruns && runs[e].mesh >= 0 && insts[runs[e].mesh].room; e++) {
+        const int two = insts[runs[e].mesh].room - 1;
+        if (two & (HWR_GLASS | HWR_ICON) || e > i && insts[runs[e].mesh].fresh) break;
+        nr += !(two & HWR_OBJ);
+    }
+    if (!nr || nr == e - i && e == nruns) return i;
+    if (rs_rb_s != S) {
+        D3D11_RASTERIZER_DESC r = { 0 };
+        rel((void **)&rs_rb[0]); rel((void **)&rs_rb[1]);
+        r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_BACK; r.ScissorEnable = TRUE; r.DepthClipEnable = TRUE;
+        r.SlopeScaledDepthBias = -gpu_depth_slope() * (float)S;
+        ID3D11Device_CreateRasterizerState(dev, &r, &rs_rb[0]);
+        r.CullMode = D3D11_CULL_NONE;
+        ID3D11Device_CreateRasterizerState(dev, &r, &rs_rb[1]);
+        rs_rb_s = S;
+    }
+    if (!rs_rb[0] || !rs_rb[1]) return i;
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_pre, 0);
+    ID3D11DeviceContext_OMSetBlendState(ctx, bs_dual, NULL, 0xFFFFFFFF);
+    for (int p = 0; p < 2; p++) {
+        ID3D11DeviceContext_OMSetRenderTargets(ctx, p ? 0 : 1, p ? NULL : &rtv, zrv);
+        ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+        room_bias = p;
+        for (int j = i; j < e; j++) {
+            if ((insts[runs[j].mesh].room - 1) & HWR_OBJ) continue;
+            D3D11_RECT sr = { runs[j].x0 * S, runs[j].y0 * S, (runs[j].x1 + 1) * S, (runs[j].y1 + 1) * S };
+            if (sr.right <= sr.left || sr.bottom <= sr.top) continue;
+            ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sr);
+            draw_room(j, 0);
+        }
+    }
+    room_bias = 0;
+    insts[runs[i].mesh].fresh = 0;
+    return e;
+}
 /* end of hw_flush (vertices, constants and textures still bound): the batch's fills and unstored faces into xtex */
 static void x_draw(void) {
     static int on = -1;   /* RUGRATS_AOFACES=0 = off (old) */
@@ -1719,6 +1769,7 @@ void hw_flush(void) {
     int oz0 = -1;
     if (ozon) ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &osrv);
     int body[32], lowr[32], nbody = 0, nlow = 0;   /* native posed parents (HWR_BODY, HWR_LOW) */
+    int rowe = 0;                                  /* room_row: rooms before this run are drawn */
     for (int i = 0; i < nruns; i++) {
         const int mesh = runs[i].mesh >= 0;
         if (runs[i].dm == HW_DM_CLEAR && zr_used && zrv) {   /* a new frame's fill */
@@ -1729,6 +1780,7 @@ void hw_flush(void) {
             D3D11_RECT sr = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
             if (sr.right <= sr.left || sr.bottom <= sr.top || !zrv) continue;
             if (pass != 0) { set_pass(0); pass = 0; }
+            if (i >= rowe && (!zr_used || insts[runs[i].mesh].fresh)) rowe = room_row(i);
             ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sr);
             ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, zrv);
             const int gl = (insts[runs[i].mesh].room - 1) & HWR_GLASS;
@@ -1738,7 +1790,8 @@ void hw_flush(void) {
             if (insts[runs[i].mesh].fresh || (insts[runs[i].mesh].room - 1) & HWR_ICON) ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
             const int low = !gl && (insts[runs[i].mesh].room - 1) & HWR_LOW;
             if (!gl && (insts[runs[i].mesh].room - 1) & HWR_BODY && nbody < 32) body[nbody++] = i;
-            if (low && nlow < 32) lowr[nlow++] = i;   /* legs: after everything else of the row */
+            if (i < rowe && !((insts[runs[i].mesh].room - 1) & HWR_OBJ)) ;   /* room_row drew it */
+            else if (low && nlow < 32) lowr[nlow++] = i;   /* legs: after everything else of the row */
             else if (!gl || (ls ? !insts[runs[i].mesh].gsub : insts[runs[i].mesh].gn)) draw_room(i, 0);
             if ((nbody || nlow) && (i + 1 >= nruns || runs[i + 1].mesh < 0 || !insts[runs[i + 1].mesh].room || (insts[runs[i + 1].mesh].room - 1) & HWR_GLASS)) {
                 if (nlow && nbody) {   /* the body again, depth only and nearer: it hides the legs' tops */
@@ -1760,7 +1813,9 @@ void hw_flush(void) {
                 draw_room(i, -1);
                 pass = 2;
             }
-            zr_used = 1; dmode = -1;
+            if ((insts[runs[i].mesh].room - 1) & HWR_FLAT) zr_used = zr_used && !insts[runs[i].mesh].fresh;   /* the sky: no depth */
+            else zr_used = 1;
+            dmode = -1;
             /* near objects also store object depth, together after the last native piece of the row (fewer target switches) */
             if (ozon && !gl && (insts[runs[i].mesh].room - 1) & HWR_NEAR) { if (oz0 < 0) oz0 = i; }
             if (oz0 >= 0 && (i + 1 >= nruns || runs[i + 1].mesh < 0 || !insts[runs[i + 1].mesh].room)) {
