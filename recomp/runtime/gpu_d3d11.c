@@ -272,7 +272,12 @@ static const char hw_src[] =
     "float ps_oce(P i) : SV_Target0 { O t = shade(i); return 0; }\n"
     "float ps_ome(P i) : SV_Target0 { O t = shade(i); return rmark(i); }\n"
     /* contact shadows (hw_flush, xtex): the true depth of opaque faces that are tested but never stored */
-    "float ps_xd(P i) : SV_Target0 { O t = shade(i); if (any(t.f)) discard; return min(i.p.z * 64.0, 60000.0); }\n"
+    "float ps_xd(P i) : SV_Target0 { O t = shade(i); if (any(t.f)) discard; return min(i.p.z * 64.0, 4096.0); }\n"
+    /* ... faces painted with no depth over the world (first-person corner item, text, world sprites): the shadows of
+       what is behind them must not land on them. ps_xm marks their pixels, ps_xc (blend MIN) turns a mark into
+       "nothing" where something with depth is painted later; real depths stay below both numbers */
+    "float ps_xm(P i) : SV_Target0 { O t = shade(i); if (any(t.f)) discard; return 65000.0; }\n"
+    "float ps_xc(P i) : SV_Target0 { O t = shade(i); if (any(t.f)) discard; return 5000.0; }\n"
     /* one triangle texel at texel position q, exactly as the centre lookup in shade (uv box clamp, texture window,
        4/8/15-bit, CLUT); for the anisotropic taps */
     "uint TX(float2 q, uint tp, uint lim, uint ca, uint depth) {\n"
@@ -483,6 +488,8 @@ static const char ao_src[] =
     /* a model kept on the GPU (hw_mesh_*) stores its own depth in dz, without the gap: known by its id in oz
        (OID_DECOR), or with the object sort off by the same depth in xz */
     "  float x = xz.Load(int3(m, 0)), z = 64.0 * d;\n"
+    "  if (x > 60000.0) return -1;\n"   /* painted with no depth over what is stored here (ps_xm): like 2D */
+    "  if (x > 4500.0) x = 0;\n"        /* ... and painted over again (ps_xc) */
     "  bool own = (o > 0 && (asuint(o) & 0xFFFu) == 4088u) || (x > 0 && abs(x - z) < z * 0.002);\n"
     "  return max(max(own ? z : z / max(1.0 - z * a.x, 0.001), o / (1.0 + o * a.y)), x);\n"
     "}\n"
@@ -567,10 +574,10 @@ static ID3D11PixelShader *ps_res, *ps_cpy;
 static ID3D11Buffer *kcb;
 /* every hw_src shader in a single-sample and an MSAA (MS) build; the active pointers (vs, ps, ps_t, ...) are set
    from these in hw_begin. Index 0 = vertex shader. */
-#define NSH 19
+#define NSH 21
 static const char *const sh_name[NSH] = { "vs_main", "ps_main", "ps_test", "ps_h", "ps_to", "ps_ow", "ps_oc", "ps_och",
                                           "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
-                                          "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd" };
+                                          "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd", "ps_xm", "ps_xc" };
 static void *sh_ss[NSH], *sh_ms[NSH];
 static void **sh_slot(int k);
 static int ms_shaders;                   /* 0 not tried, 1 ok, -1 failed */
@@ -585,6 +592,7 @@ static ID3D11PixelShader *ps_to, *ps_ow, *ps_oc, *ps_och;   /* object sort fix: 
 static ID3D11PixelShader *ps_rt, *ps_rh, *ps_r;   /* room over object: room testers that skip nearer object pixels */
 static ID3D11PixelShader *ps_om, *ps_omh;         /* room over object: oz draw of a room run (room mark, MAX) */
 static ID3D11PixelShader *ps_pw, *ps_toe, *ps_owe, *ps_oce, *ps_ome;   /* early-Z depth check (see ps_pw) */
+static ID3D11PixelShader *ps_xm, *ps_xc;  /* ... painted without depth: marked / mark painted over */
 static ID3D11PixelShader *ps_xd;         /* contact shadows: depth of tested, unstored faces (xtex) */
 static int early_z(void) { static int z = -1; if (z < 0) { const char *e = getenv("RUGRATS_EARLYZ"); z = e ? atoi(e) != 0 : 1; } return z; }
 int gpu_room_obj(void);
@@ -772,11 +780,11 @@ static int init_shared(void) {
             ID3D10Blob_Release(bt);
         }
         /* object sort fix shaders; any missing: TW objects are only tested (no object sort fix) */
-        const char *on[15] = { "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
-                               "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd" };
-        ID3D11PixelShader **op[15] = { &ps_to, &ps_ow, &ps_oc, &ps_och, &ps_rt, &ps_rh, &ps_r, &ps_om, &ps_omh,
-                                       &ps_pw, &ps_toe, &ps_owe, &ps_oce, &ps_ome, &ps_xd };
-        for (int k = 0; k < 15; k++) {
+        const char *on[17] = { "ps_to", "ps_ow", "ps_oc", "ps_och", "ps_rt", "ps_rh", "ps_r", "ps_om", "ps_omh",
+                               "ps_pw", "ps_toe", "ps_owe", "ps_oce", "ps_ome", "ps_xd", "ps_xm", "ps_xc" };
+        ID3D11PixelShader **op[17] = { &ps_to, &ps_ow, &ps_oc, &ps_och, &ps_rt, &ps_rh, &ps_r, &ps_om, &ps_omh,
+                                       &ps_pw, &ps_toe, &ps_owe, &ps_oce, &ps_ome, &ps_xd, &ps_xm, &ps_xc };
+        for (int k = 0; k < 17; k++) {
             bt = NULL;
             if (compile(comp, on[k], "ps_4_0", &bt)) {
                 ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(bt), ID3D10Blob_GetBufferSize(bt), NULL, op[k]);
@@ -877,7 +885,7 @@ static void **sh_slot(int k) {
     static void **const s[NSH] = { (void **)&vs, (void **)&ps, (void **)&ps_t, (void **)&ps_h, (void **)&ps_to, (void **)&ps_ow,
                                    (void **)&ps_oc, (void **)&ps_och, (void **)&ps_rt, (void **)&ps_rh, (void **)&ps_r,
                                    (void **)&ps_om, (void **)&ps_omh, (void **)&ps_pw, (void **)&ps_toe, (void **)&ps_owe,
-                                   (void **)&ps_oce, (void **)&ps_ome, (void **)&ps_xd };
+                                   (void **)&ps_oce, (void **)&ps_ome, (void **)&ps_xd, (void **)&ps_xm, (void **)&ps_xc };
     return s[k];
 }
 
@@ -1479,10 +1487,26 @@ static void x_draw(void) {
         else { rel((void **)&xrtv); rel((void **)&xsrv); rel((void **)&xtex); rt_logf("hwgpu: ambient occlusion: no face depth target\n"); }
     }
     if (!xrtv) return;
+    /* marks (ps_xm / ps_xc): RUGRATS_AOMARK=0 = off (old: AO of what is behind showed through). world: something with
+       depth was drawn since the last picture-sized fill (before that there is nothing to keep off: the sky);
+       mb: box of the marks made since then, only what touches it is drawn again to take marks off */
+    static int mon = -1, world;
+    static float mb[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+    if (mon < 0) { const char *e = getenv("RUGRATS_AOMARK"); mon = e ? atoi(e) != 0 : 1; }
+    const int marks = mon && ps_xm && ps_xc && bs_min;
     int set = 0;
     for (int i = 0; i < nruns; i++) {
-        const int clr = runs[i].dm == HW_DM_CLEAR;
-        if (runs[i].sub || (!clr && runs[i].dm != HW_DM_TEST)) continue;
+        const int dm = runs[i].dm, clr = dm == HW_DM_CLEAR, room = runs[i].mesh >= 0 && insts[runs[i].mesh].room;
+        const float *bb = run_bb[i];
+        const int mark = marks && world && runs[i].mesh < 0 && (dm == HW_DM_NONE || dm == HW_DM_HTEST);
+        int over = 0;
+        if (clr && bb[2] - bb[0] >= 200.0f * S && bb[3] - bb[1] >= 150.0f * S) {
+            world = 0; mb[0] = mb[1] = 1e9f; mb[2] = mb[3] = -1e9f;
+        } else if (!clr && dm != HW_DM_NONE && dm != HW_DM_HTEST && dm != HW_DM_HUD) {
+            world = 1;
+            over = marks && !room && (runs[i].mesh >= 0 ? mb[2] > mb[0] : bb[0] < mb[2] && bb[2] > mb[0] && bb[1] < mb[3] && bb[3] > mb[1]);
+        }
+        if (runs[i].sub || room || (!clr && dm != HW_DM_TEST && !mark && !over)) continue;
         D3D11_RECT sc = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
         if (sc.right <= sc.left || sc.bottom <= sc.top) continue;
         if (!set) {
@@ -1491,10 +1515,20 @@ static void x_draw(void) {
             ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &xrtv, NULL);
             ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_off, 0);
             ID3D11DeviceContext_RSSetState(ctx, rs);
-            ID3D11DeviceContext_PSSetShader(ctx, ps_xd, NULL, 0);
         }
         ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sc);
-        ID3D11DeviceContext_OMSetBlendState(ctx, clr ? NULL : bs_max, NULL, 0xFFFFFFFF);   /* fills have depth 0 */
+        if (over) {
+            ID3D11DeviceContext_PSSetShader(ctx, ps_xc, NULL, 0);
+            ID3D11DeviceContext_OMSetBlendState(ctx, bs_min, NULL, 0xFFFFFFFF);
+            draw_run(i);
+            if (dm != HW_DM_TEST) continue;
+        }
+        if (mark) {
+            if (bb[0] < mb[0]) mb[0] = bb[0]; if (bb[1] < mb[1]) mb[1] = bb[1];
+            if (bb[2] > mb[2]) mb[2] = bb[2]; if (bb[3] > mb[3]) mb[3] = bb[3];
+        }
+        ID3D11DeviceContext_PSSetShader(ctx, mark ? ps_xm : ps_xd, NULL, 0);
+        ID3D11DeviceContext_OMSetBlendState(ctx, clr || mark ? NULL : bs_max, NULL, 0xFFFFFFFF);   /* fills have depth 0 */
         draw_run(i);
     }
     if (set) ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);

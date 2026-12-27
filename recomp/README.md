@@ -326,7 +326,9 @@ blur and the final upscale follow the surface's own slope, and the effect fades 
 (`RUGRATS_AOFAR`), where the depths of neighbouring floor pieces no longer agree. Faces that are only depth-tested and
 never stored (near wall pieces with corners behind the camera) go into a buffer of their own that only AO reads
 (`xtex`, about 85 MB at 9x, made only with AO on; `RUGRATS_AOFACES=0` = off); without it the room behind such a wall
-shaded through it. `RUGRATS_AOSHOW=1` shows the shadows alone, `RUGRATS_AOSLOPE` sets the slope tolerance.
+shaded through it. Opaque faces painted with no depth over the world (the first-person flashlight or toy in the corner,
+text, HUD pictures, world sprites) are marked there and left alone like 2D, until something with depth is painted over
+them; without that, the shadows of what is behind showed through (`RUGRATS_AOMARK=0` = old). `RUGRATS_AOSHOW=1` shows the shadows alone, `RUGRATS_AOSLOPE` sets the slope tolerance.
 
 MSAA (`[video] msaa` = 1 off (default) / 2 / 4 / 8, F1 Video row, `RUGRATS_MSAA=<n>`; GPU renderer only): the
 hi-res VRAM target, its depth buffer and the object-depth buffer become multi-sample, so polygon edges are smoothed
