@@ -262,6 +262,7 @@ void config_load(void) {
 #endif
     }
     opt.perspective = ini_int("video", "perspective", 1) != 0;
+    opt.native_rooms = ini_int("video", "native_rooms", 0) != 0;
     opt.dither = ini_int("video", "dither", 1);
     if (opt.dither < 0 || opt.dither > 2) opt.dither = 1;
     opt.scale = ini_int("video", "scale", 3);
@@ -339,6 +340,7 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_DUPFIX"))) opt.dupfix = atoi(e) != 0;
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;
     if ((e = getenv("RUGRATS_PERSP"))) opt.perspective = atoi(e) != 0;
+    if ((e = getenv("RUGRATS_NATIVEROOMS"))) opt.native_rooms = atoi(e) != 0;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
     if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }

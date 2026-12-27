@@ -981,6 +981,11 @@ void hw_add(const HwVert *v, int n, int sub, int dm, int cx0, int cy0, int cx1, 
 }
 
 /* models kept on the GPU (gpu_d3d11.h). Drawn as an OID_DECOR run: sorted by the depth buffer, which it also writes */
+int hw_room_on(void) { return 0; }   /* native rooms: D3D11 only */
+int hw_room_set(int id, const HwRoomVert *v, int n) { (void)id; (void)v; (void)n; return 0; }
+void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1) {
+    (void)id; (void)m; (void)flags; (void)tpw; (void)twosided; (void)cx0; (void)cy0; (void)cx1; (void)cy1;
+}
 int hw_mesh_on(void) { return vs_m && hw_deco(); }
 int hw_mesh_set(int id, const HwMeshVert *v, int n) {
     if (!dev || inited <= 0 || id < 0 || id >= HW_MESHES || n <= 0) return 0;

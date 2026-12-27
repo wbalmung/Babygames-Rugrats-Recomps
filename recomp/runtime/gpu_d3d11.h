@@ -57,6 +57,14 @@ int hw_mesh_on(void);              /* 1 = this renderer can */
 int hw_mesh_set(int id, const HwMeshVert *v, int n);   /* id 0..HW_MESHES-1, clockwise on screen = front; 0 = failed */
 void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int dm, int cx0, int cy0, int cx1, int cy1);
 #define HW_MESHES 32
+/* native rooms (experiment, opt.native_rooms, D3D11 only): a piece of a room straight from the level's own mesh, in the
+   piece's own units, textured from the VRAM copy with perspective, sorted by a real depth buffer of its own; it also
+   writes the room depth the polygons (objects) are tested against. flags / tpw = bits or-ed into every vertex' a[2] / a[1] */
+typedef struct { float x, y, z, r, g, b, u, v; uint32_t a[4]; } HwRoomVert;   /* a: clut, tpage, flags, uvlim as in HwVert */
+int hw_room_on(void);
+int hw_room_set(int id, const HwRoomVert *v, int n);   /* id 0..HW_ROOMS-1, clockwise on screen = front; 0 = failed */
+void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1);
+#define HW_ROOMS 2048
 void hw_copy(int sx, int sy, int dx, int dy, int w, int h);
 void hw_flush(void);
 const uint16_t *hw_readback(void); /* whole hi-res VRAM as 15-bit (slow; menu / test shots) */

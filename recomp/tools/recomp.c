@@ -81,6 +81,7 @@ static Hook HOOKS[] = {
     { 0x8007db6cu, "Circus trike on the target (queues event 57, called every frame): Restored Lines holds it for Phil's line 762" },
     { 0x8007db90u, "Circus trike missed the target (queues event 56): skipped while a hit is held for line 762" },
     { 0x80010e14u, "room geometry renderer: GTE depth kind DCLS_ROOM for the hi-res depth check (depthfix)" },
+    { 0x8008a954u, "pickup sprites (batteries, tickets, Reptar bars): DCLS_OBJ with native rooms only" },
     { 0x80031b84u, "world object draw: GTE depth kind DCLS_OBJ (depthfix)" },
     { 0x8003205cu, "world object draw (multi-part): GTE depth kind DCLS_OBJ (depthfix)" },
     { 0x80030ce0u, "room water surface draw: GTE depth kind DCLS_OBJ, no model-sort bits (depthfix: water under a ledge)" },

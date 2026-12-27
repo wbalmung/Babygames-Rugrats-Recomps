@@ -1912,6 +1912,33 @@ static void mesh_mark(uint32_t w) {
     hw_mesh_add(mesh_q[k].id, m, c, mesh_q[k].n * 3, opt.objsort ? HW_DM_TW : HW_DM_TEST, st.dx1, st.dy1, st.dx2, st.dy2);
 }
 
+/* Native rooms (hooks.c room_native): the same kind of empty packet, one per room piece. rd = VRAM area its textures use */
+#define ROOM_WORD 0xDF0000u
+static int hud_3d;
+static struct { uint32_t addr; int id, two, rd[4]; float m[12]; } room_q[MESH_SLOTS];
+static unsigned room_wr;
+uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]) {
+    const unsigned k = room_wr++ % MESH_SLOTS;
+    room_q[k].addr = addr & 0x7FFFFC; room_q[k].id = id; room_q[k].two = twosided;
+    memcpy(room_q[k].m, m, sizeof room_q[k].m); memcpy(room_q[k].rd, rd, sizeof room_q[k].rd);
+    return ROOM_WORD | k;
+}
+static void room_mark(uint32_t w) {
+    const unsigned k = w & 0xFFFFu;
+    if (!hw_s || k >= MESH_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;
+    const St st = cur_st();
+    float m[12];
+    for (int j = 0; j < 4; j++) {
+        m[j] = room_q[k].m[j] + (float)g.offx * room_q[k].m[8 + j];
+        m[4 + j] = room_q[k].m[4 + j] + (float)g.offy * room_q[k].m[8 + j];
+        m[8 + j] = room_q[k].m[8 + j];
+    }
+    hw_room_add(room_q[k].id, m, hw_flags(&st, 1, 0, 0, st.dither, 0), hw_tpage(&st, 0, 0), room_q[k].two, st.dx1, st.dy1, st.dx2, st.dy2);
+    hw_note_read(room_q[k].rd[0], room_q[k].rd[1], room_q[k].rd[2], room_q[k].rd[3]);
+    if (occl_n) occl_emit(&st);
+    hud_3d += 64;   /* the 3D scene has started (HUD protection) */
+}
+
 static void hw_quad(float x0, float y0, float x1, float y1, float u1, float v1, int r, int gg, int b,
                     uint32_t clut, uint32_t tp, uint32_t fl, uint32_t lim, int sub, int cx0, int cy0, int cx1, int cy1) {
     HwVert c[4], o[6];
@@ -3927,6 +3954,7 @@ void gpu_gp0(uint32_t v) {
         if (op == 0x00 || op == 0x01 || (op >= 0x03 && op < 0x20) || op >= 0xE0) {
             if (op == 0x1F) g.irq = 1;
             if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
+            if ((v & 0xFFFF0000u) == ROOM_WORD) room_mark(v);
             return;
         }
         g.fifo_need = cmd_len(v);

@@ -65,6 +65,8 @@ extern int gte_dcls;                                   /* kind of geometry the G
 extern uint32_t gte_backface_frame;                    /* present_count when room back faces are drawn (hooks.c, eye over the wall) */
 void gpu_backface_note(const int16_t sxy[3][2]);        /* gte.c NCLIP: this screen triangle was a back face we let through */
 extern int gte_obj_backface;                           /* prop being drawn gets back faces (hooks.c dcls_run, tree backs) */
+/* native rooms (hooks.c room_native, gpu.c room_mark): m = GTE screen x * w, y * w, w; returns the packet's word */
+uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]);
 #define GPU_MESH_COVER 16
 uint32_t gpu_mesh_put(int id, const float m[12], const float (*cover)[3][2], int n, uint32_t addr);   /* gpu.c: models kept on the GPU */
 int hooks_pkt_room(void);   /* hooks.c: this frame's draw packets still under the extra-faces budget */
@@ -180,6 +182,7 @@ typedef struct {
     int internal;        /* internal resolution multiplier for 3D/2D drawing, 1..MAX_INTERNAL */
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */
     int renderer;        /* 1 = D3D11 hardware renderer for internal resolution above 1x, 0 = CPU threads */
+    int native_rooms;    /* experiment (ini [video] native_rooms, F4, default 0): rooms drawn from the level's meshes by the GPU (hooks.c room_native) */
     int perspective;     /* 1 = perspective-correct textures on 3D polygons with known corner depths (hi-res only; needs depthfix) */
     int subpixel;        /* keep the GTE's sub-pixel screen positions for hi-res drawing (no wobble): 0 off, 1 near only, 2 all */
     int analog_move;     /* 1 = Analog Movement: left stick reaches the game as a DualShock stick, 360-degree movement (hooks.c rt_hook_8001acc0); 0 = stick = d-pad */

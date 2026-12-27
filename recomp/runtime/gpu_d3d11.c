@@ -41,8 +41,14 @@ static const char hw_src[] =
     "cbuffer C : register(b0) { float4 rt; uint4 cfg; float4 ex; uint4 cf2; };\n" /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass; cf2.x: anisotropic taps (1 = off) */
     "struct VI { float2 p : POS; float3 c : COLOR0; float2 t : TEXCOORD0; uint4 a : ATTR0; float z : DEPTH0; float zn : DEPTH1; float pw : DEPTH2;\n"
     "            uint2 r : ATTR1; };\n"
-    "struct P { float4 p : SV_Position; noperspective float3 c : COLOR0; noperspective float3 tw : TEXCOORD0;\n"
-    "           nointerpolation uint4 a : ATTR0; noperspective float zn : DEPTH1; nointerpolation uint2 r : ATTR1; };\n"
+    /* NR = the build for native rooms (vs_room): the GPU interpolates colour and texture position with perspective */
+    "#ifdef NR\n"
+    "#define NP\n"
+    "#else\n"
+    "#define NP noperspective\n"
+    "#endif\n"
+    "struct P { float4 p : SV_Position; NP float3 c : COLOR0; NP float3 tw : TEXCOORD0;\n"
+    "           nointerpolation uint4 a : ATTR0; NP float zn : DEPTH1; nointerpolation uint2 r : ATTR1; };\n"
     /* +0.5: the pixel centre of hi-res pixel X lands on software coordinate X (same coverage and attributes) */
     /* MSAA (MS): HP 0 instead of +0.5, so screen-aligned edges (fills, sprites, HUD, frame border) cover whole
        pixels in every sample; shade() takes the texel position back to the old point instead */
@@ -57,6 +63,11 @@ static const char hw_src[] =
     "  float w = dot(mw, v), x = dot(mx, v) + HP * w, y = dot(my, v) + HP * w;\n"
     "  o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);\n"
     "  o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
+    "struct RI { float3 p : POS; float3 c : COLOR0; float2 t : TEXCOORD0; uint4 a : ATTR0; };\n"
+    "P vs_room(RI i) { float4 v = float4(i.p, 1); P o;\n"
+    "  float w = dot(mw, v), x = dot(mx, v) + HP * w, y = dot(my, v) + HP * w;\n"
+    "  o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);\n"
+    "  o.c = i.c; o.tw = float3(i.t, 1); o.a = uint4(i.a.x, i.a.y | mf.y, i.a.z | mf.x, i.a.w); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
     "Texture2D<uint> vr : register(t0);\n"
     /* texture packs (texpack.c): atlas slices, 2 float4 per record {atlas rect}, {slice, half texel} */
     "Texture2DArray<float4> ta : register(t2);\n"
@@ -626,7 +637,17 @@ static ID3D11InputLayout *layout_m;
 static ID3D11Buffer *cb_m;
 static ID3D11RasterizerState *rs_m;                   /* back faces and what is nearer than 64 units are left out */
 static struct { ID3D11Buffer *b; int n; } meshes[HW_MESHES];
-static struct { float m[12]; uint32_t flags[4]; int id; } insts[INST_MAX];   /* (m and flags = cbuffer M) */
+static struct { float m[12]; uint32_t flags[4]; int id, room; } insts[INST_MAX];   /* (m and flags = cbuffer M); room: 1 = native room, 2 = with back faces */
+/* native rooms (hw_room_*). Colour is sorted by zr, a depth buffer of its own with the exact depth: dtex holds the depth
+   shifted by the objects' gap, which would let room pieces up to the gap apart paint over each other in list order */
+static ID3D11VertexShader *vs_room[2];                /* [1] = the MSAA build */
+static ID3D11PixelShader *ps_room[2], *ps_roomz[2];   /* ps_main / ps_pw with NR */
+static ID3D11InputLayout *layout_r;
+static ID3D11RasterizerState *rs_r[2];                /* [1]: back faces too */
+static struct { ID3D11Buffer *b; int n; } rooms[HW_ROOMS];
+static ID3D11Texture2D *zrtex;
+static ID3D11DepthStencilView *zrv;
+static int zr_used, room_tried;
 static int ninst, mesh_next = -1, mesh_tried;
 uint64_t hw_prof_tests;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1; /* native area queued draws read */
@@ -675,6 +696,42 @@ static void mesh_init(void) {
     D3D11_RASTERIZER_DESC r = { 0 };
     r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_BACK; r.ScissorEnable = TRUE; r.DepthClipEnable = TRUE;
     ID3D11Device_CreateRasterizerState(dev, &r, &rs_m);
+}
+
+static void room_init(void) {
+    static const D3D_SHADER_MACRO def[2][3] = { { { "NR", "1" }, { NULL, NULL } }, { { "NR", "1" }, { "MS", "1" }, { NULL, NULL } } };
+    static const D3D11_INPUT_ELEMENT_DESC el[4] = {
+        { "POS", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "ATTR", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+    pD3DCompile comp = (pD3DCompile)d3d_compiler();
+    if (room_tried || !comp) return;
+    room_tried = 1;
+    for (int k = 0; k < 2; k++) {
+        ID3DBlob *b = NULL;
+        if (compile_src(comp, hw_src, sizeof hw_src - 1, def[k], "vs_room", k ? "vs_4_1" : "vs_4_0", &b)) {
+            ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &vs_room[k]);
+            if (!k) ID3D11Device_CreateInputLayout(dev, el, 4, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), &layout_r);
+            ID3D10Blob_Release(b);
+        }
+        b = NULL;
+        if (compile_src(comp, hw_src, sizeof hw_src - 1, def[k], "ps_main", k ? "ps_4_1" : "ps_4_0", &b)) {
+            ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_room[k]);
+            ID3D10Blob_Release(b);
+        }
+        b = NULL;
+        if (compile_src(comp, hw_src, sizeof hw_src - 1, def[k], "ps_pw", k ? "ps_4_1" : "ps_4_0", &b)) {
+            ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps_roomz[k]);
+            ID3D10Blob_Release(b);
+        }
+    }
+    D3D11_RASTERIZER_DESC r = { 0 };
+    r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_BACK; r.ScissorEnable = TRUE; r.DepthClipEnable = TRUE;
+    ID3D11Device_CreateRasterizerState(dev, &r, &rs_r[0]);
+    r.CullMode = D3D11_CULL_NONE;
+    ID3D11Device_CreateRasterizerState(dev, &r, &rs_r[1]);
 }
 
 static int init_shared(void) {
@@ -876,6 +933,7 @@ static void resolve(int x, int y, int w, int h) { if (NS > 1 && w > 0 && h > 0) 
 
 static void ao_free(void);
 static void free_target(void) {
+    rel((void **)&zrv); rel((void **)&zrtex); zr_used = 0;
     rel((void **)&rtv1); rel((void **)&rsrv1); rel((void **)&rt1);
     rel((void **)&scr_rtv); rel((void **)&scr_srv); rel((void **)&scr_ms);
     scr_w = scr_h = 0;
@@ -1013,10 +1071,75 @@ void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int
     if (!S || id < 0 || id >= HW_MESHES || !meshes[id].b || ncover <= 0) return;
     if (ninst >= INST_MAX || nverts + ncover > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
-    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id;
+    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id; insts[ninst].room = 0;
     mesh_next = ninst++;
     hw_add(cover, ncover, 0, dm, cx0, cy0, cx1, cy1);
     mesh_next = -1;
+}
+int hw_room_on(void) {
+    if (!S || !dsv || !shaders_ok || !gpu_room_test() || !early_z() || !ps_pw || !ps_toe || !ps_owe || !ps_oce || !ps_ome) return 0;
+    if (!room_tried) room_init();
+    const int k = NS > 1;
+    if (!vs_room[k] || !ps_room[k] || !ps_roomz[k] || !layout_r || !cb_m || !rs_r[0] || !rs_r[1]) return 0;
+    if (!zrv) {
+        D3D11_TEXTURE2D_DESC t = { 0 };
+        t.Width = (UINT)W; t.Height = (UINT)H; t.MipLevels = 1; t.ArraySize = 1;
+        t.Format = DXGI_FORMAT_D32_FLOAT; t.SampleDesc.Count = (UINT)NS;
+        t.Usage = D3D11_USAGE_DEFAULT; t.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &zrtex))) { zrtex = NULL; return 0; }
+        ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)zrtex, NULL, &zrv);
+        if (!zrv) { rel((void **)&zrtex); return 0; }
+        ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+        zr_used = 0;
+        rt_logf("hwgpu: native rooms on\n");
+    }
+    return 1;
+}
+int hw_room_set(int id, const HwRoomVert *v, int n) {
+    if (!shaders_ok || id < 0 || id >= HW_ROOMS || n <= 0) return 0;
+    for (int i = 0; i < ninst; i++) if (insts[i].room && insts[i].id == id) { hw_flush(); break; }   /* queued with the old contents */
+    D3D11_BUFFER_DESC d = { (UINT)n * (UINT)sizeof *v, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 };
+    D3D11_SUBRESOURCE_DATA sd = { v, 0, 0 };
+    ID3D11Buffer *b = NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(dev, &d, &sd, &b))) return 0;
+    if (rooms[id].b) ID3D11Buffer_Release(rooms[id].b);
+    rooms[id].b = b; rooms[id].n = n;
+    return 1;
+}
+void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1) {
+    if (!S || !zrv || id < 0 || id >= HW_ROOMS || !rooms[id].b) return;
+    if (ninst >= INST_MAX || nverts + 6 > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
+    for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
+    insts[ninst].flags[0] = flags; insts[ninst].flags[1] = tpw; insts[ninst].id = id; insts[ninst].room = 1 + (twosided != 0);
+    HwVert q[6];   /* cover: the whole drawing area (keeps the draws in order; never drawn itself) */
+    memset(q, 0, sizeof q);
+    static const uint8_t ix[6] = { 0, 1, 2, 1, 3, 2 };
+    for (int k = 0; k < 6; k++) {
+        q[k].x = (float)((ix[k] & 1 ? cx1 + 1 : cx0) * S); q[k].y = (float)((ix[k] & 2 ? cy1 + 1 : cy0) * S); q[k].z = 1;
+    }
+    mesh_next = ninst++;
+    hw_add(q, 6, 0, HW_DM_WRITE, cx0, cy0, cx1, cy1);
+    mesh_next = -1;
+}
+/* native room of run i: its colour (z = 0) or the shifted depth for the objects' tests. Leaves the polygons' vertex
+   states behind; the caller sets pixel shader, target, blend and depth states again */
+static void draw_room(int i, int z) {
+    const int in = runs[i].mesh, id = insts[in].id, k = NS > 1;
+    if (!rooms[id].b) return;
+    UINT stride = sizeof(HwRoomVert), off = 0;
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout_r);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &rooms[id].b, &stride, &off);
+    ID3D11DeviceContext_VSSetShader(ctx, vs_room[k], NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(ctx, 1, 1, &cb_m);
+    ID3D11DeviceContext_PSSetShader(ctx, z ? ps_roomz[k] : ps_room[k], NULL, 0);
+    ID3D11DeviceContext_RSSetState(ctx, rs_r[insts[in].room > 1]);
+    ID3D11DeviceContext_Draw(ctx, (UINT)rooms[id].n, 0);
+    stride = sizeof(HwVert);
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &off);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+    ID3D11DeviceContext_RSSetState(ctx, rs);
 }
 /* run i with the pixel shader, blend and depth states set by the caller */
 static void draw_run(int i) {
@@ -1420,6 +1543,7 @@ void hw_flush(void) {
                     if (ez) ID3D11DeviceContext_PSSetShader(ctx, m == HW_DM_WRITE ? ps_pw : ps, NULL, 0);
                 }
                 ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sc);
+                if (runs[i].mesh >= 0 && insts[runs[i].mesh].room) { draw_room(i, 1); pm = -1; continue; }
                 ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first);
             }
             ID3D11DeviceContext_RSSetState(ctx, rs);
@@ -1441,6 +1565,23 @@ void hw_flush(void) {
     if (ozon) ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &osrv);
     for (int i = 0; i < nruns; i++) {
         const int mesh = runs[i].mesh >= 0;
+        if (runs[i].dm == HW_DM_CLEAR && zr_used && zrv) {   /* a new frame's fill */
+            ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+            zr_used = 0;
+        }
+        if (mesh && insts[runs[i].mesh].room) {
+            D3D11_RECT sr = { runs[i].x0 * S, runs[i].y0 * S, (runs[i].x1 + 1) * S, (runs[i].y1 + 1) * S };
+            if (sr.right <= sr.left || sr.bottom <= sr.top || !zrv) continue;
+            if (pass != 0) { set_pass(0); pass = 0; }
+            ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sr);
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, zrv);
+            ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds_pre, 0);
+            ID3D11DeviceContext_OMSetBlendState(ctx, bs_dual, NULL, 0xFFFFFFFF);
+            draw_room(i, 0);
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
+            zr_used = 1; dmode = -1;
+            continue;
+        }
         if (runs[i].dm != dmode || mesh) {
             dmode = runs[i].dm;
             int tst = dmode == HW_DM_TEST || dmode == HW_DM_TW || (rtest && dmode == HW_DM_WRITE);   /* gap test, no depth write */

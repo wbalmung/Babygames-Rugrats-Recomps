@@ -4287,7 +4287,144 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
 void f_80010e14(void);
 void f_80031b84(void);
 void f_8003205c(void);
-int rt_hook_80010e14(void) { static int in; return dcls_run(f_80010e14, &in, DCLS_ROOM); }
+#include "gpu_d3d11.h"
+/* Native rooms (experiment, 2026-12-26, opt.native_rooms, F4): a room piece (a0) is not projected, culled, split and
+   sorted face by face any more. Its mesh, read from the level data in RAM, goes to the GPU once (again only when its
+   content changes: lamps change vertex colours, levels are loaded over each other) and the game's list gets one empty
+   packet with the piece's transform (gpu.c room_mark) at the far end, so rooms are painted first, sorted by their own
+   depth buffer, and objects are then tested against the room depth as before. Which rooms and pieces are drawn is still
+   the game's choice (80033278, 80032cf4). Faces: {4 vertex numbers, u16 texture, u16 flags (0x200 = two-sided)}, groups
+   96 = triangles, 97 = quads; textures: 12 bytes, uv0 clut uv1 page uv2 uv3 (table at a2 + 0x58). */
+enum { ROOM_KEY = (16250 >> 3) - 1 };
+static struct { uint32_t addr; uint64_t sum; int state, rd[4]; } nroom[HW_ROOMS];   /* state: 1 on the GPU, -1 left to the game */
+static uint64_t nroom_mix(uint64_t h, uint32_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; return h ^ h >> 29; }
+static int nroom_build(int id, uint32_t sec, uint32_t tex) {
+    static HwRoomVert out[8192 * 3];
+    const int nv = (int16_t)mem_r16(sec + 0x14);
+    int n = 0, *rd = nroom[id].rd;
+    rd[0] = 1024; rd[1] = 512; rd[2] = rd[3] = -1;
+    for (uint32_t p = sec + mem_r32(sec + 0x18);;) {
+        const uint32_t h = mem_r32(p), type = h & 0xffff, cnt = h >> 16;
+        if (type == 0xff) break;
+        const int c = type == 97 ? 4 : 3;
+        p += 4;
+        for (uint32_t f = 0; f < cnt; f++, p += 8) {
+            const uint32_t t = tex + 12 * (uint32_t)mem_r16(p + 4), t0 = mem_r32(t), t1 = mem_r32(t + 4), t2 = mem_r32(t + 8);
+            const uint32_t uv[4] = { t0 & 0xffff, t1 & 0xffff, t2 & 0xffff, t2 >> 16 }, cl = t0 >> 16, pg = t1 >> 16;
+            const uint32_t depth = (pg >> 7 & 3) > 2 ? 2 : pg >> 7 & 3;
+            const int cx = (int)(cl & 63) * 16, cy = (int)(cl >> 6 & 511), tx = (int)(pg & 15) * 64, ty = (int)(pg >> 4 & 1) * 256;
+            HwRoomVert v[4];
+            uint32_t lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
+            for (int k = 0; k < c; k++) {
+                const int i = mem_r8(p + (uint32_t)k);
+                if (i >= nv) return 0;
+                const uint32_t a = sec + 0x1c + 12 * (uint32_t)i, u = uv[k] & 255, w = uv[k] >> 8;
+                v[k].x = (int16_t)mem_r16(a); v[k].y = (int16_t)mem_r16(a + 2); v[k].z = (int16_t)mem_r16(a + 4);
+                v[k].r = mem_r8(a + 8); v[k].g = mem_r8(a + 9); v[k].b = mem_r8(a + 10);
+                v[k].u = (float)u; v[k].v = (float)w;
+                if (u < lo[0]) lo[0] = u; if (u > hi[0]) hi[0] = u;
+                if (w < lo[1]) lo[1] = w; if (w > hi[1]) hi[1] = w;
+            }
+            for (int k = 0; k < c; k++) {
+                v[k].a[0] = (uint32_t)cx | (uint32_t)cy << 16; v[k].a[1] = (uint32_t)(tx / 64) | (uint32_t)(ty / 256) << 4;
+                v[k].a[2] = depth; v[k].a[3] = lo[0] | lo[1] << 8 | hi[0] << 16 | hi[1] << 24;
+            }
+            const int x1 = tx + (depth == 0 ? 64 : depth == 1 ? 128 : 256) - 1, c1 = cx + (depth == 0 ? 16 : 256) - 1;
+            if (tx < rd[0]) rd[0] = tx; if (ty < rd[1]) rd[1] = ty; if (x1 > rd[2]) rd[2] = x1; if (ty + 255 > rd[3]) rd[3] = ty + 255;
+            if (depth < 2) { if (cx < rd[0]) rd[0] = cx; if (cy < rd[1]) rd[1] = cy; if (c1 > rd[2]) rd[2] = c1; if (cy > rd[3]) rd[3] = cy; }
+            static const uint8_t ord[2][6] = { { 0, 1, 2, 1, 3, 2 }, { 0, 2, 1, 1, 2, 3 } };
+            for (int s = 0; s <= (mem_r16(p + 6) >> 9 & 1); s++) for (int k = 0; k < (c == 4 ? 6 : 3); k++) {
+                if (n >= (int)(sizeof out / sizeof *out)) return 0;
+                out[n++] = v[ord[s][k]];
+            }
+        }
+    }
+    return n > 0 && hw_room_set(id, out, n);
+}
+static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 ordering table, a2 draw parameters, a3 its bits in use */
+    const uint32_t sec = cpu.r[4], par = cpu.r[6];
+    if (!opt.native_rooms || cpu.r[31] != 0x800339A0u || !sec || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
+    const int nv = (int16_t)mem_r16(sec + 0x14);
+    const uint32_t faces = sec + mem_r32(sec + 0x18), tex = mem_r32(par + 0x58);
+    if (nv <= 0 || nv > 256 || mem_r32(sec + 0x18) != 0x1cu + 12u * (uint32_t)nv) return 0;
+    /* the brightness byte of each vertex, added once and cleared, as the original does */
+    uint64_t sum = nroom_mix(tex, (uint32_t)nv);
+    uint32_t bright[256];
+    int lit = 0;
+    for (int i = 0; i < nv; i++) {
+        const uint32_t a = sec + 0x1c + 12 * (uint32_t)i;
+        uint32_t c = mem_r32(a + 8);
+        bright[i] = c;
+        if (c >> 24) {
+            const uint32_t d = c >> 24;
+            uint32_t o = 0;
+            for (int k = 0; k < 24; k += 8) { const uint32_t s = (c >> k & 255) + d; o |= (s > 255 ? 255 : s) << k; }
+            mem_w32(a + 8, o); c = o; lit = 1;
+        }
+        sum = nroom_mix(nroom_mix(nroom_mix(sum, mem_r32(a)), mem_r32(a + 4)), c);
+    }
+    uint32_t p = faces;
+    int total = 0;
+    for (;;) {
+        const uint32_t h = mem_r32(p), type = h & 0xffff, cnt = h >> 16;
+        if (type == 0xff) break;
+        if ((type != 96 && type != 97) || (total += (int)cnt) > 4096) { if (lit) for (int i = 0; i < nv; i++) mem_w32(sec + 0x24 + 12 * (uint32_t)i, bright[i]); return 0; }
+        sum = nroom_mix(sum, h); p += 4;
+        for (uint32_t f = 0; f < cnt; f++, p += 8) {
+            const uint32_t t = tex + 12 * (uint32_t)mem_r16(p + 4);
+            sum = nroom_mix(nroom_mix(sum, mem_r32(p)), mem_r32(p + 4));
+            sum = nroom_mix(nroom_mix(nroom_mix(sum, mem_r32(t)), mem_r32(t + 4)), mem_r32(t + 8));
+        }
+    }
+    int id = -1;
+    for (uint32_t h = (sec * 2654435761u) >> 21, i = 0; i < 64 && id < 0; i++) {
+        const uint32_t k = (h + i) & (HW_ROOMS - 1);
+        if (nroom[k].addr == sec) id = (int)k;
+        else if (!nroom[k].addr) { nroom[k].addr = sec; nroom[k].state = 0; id = (int)k; }
+    }
+    if (id < 0) { id = (int)((sec * 2654435761u) >> 21); nroom[id].addr = sec; nroom[id].state = 0; }   /* full: take one over */
+    if ((!nroom[id].state || nroom[id].sum != sum)) {
+        nroom[id].sum = sum;
+        nroom[id].state = nroom_build(id, sec, tex) ? 1 : -1;
+        if (nroom[id].state < 0) rt_logf("native rooms: piece %08x (%d vertices, %d faces) left to the game\n", sec, nv, total);
+    }
+    if (nroom[id].state < 0) {
+        if (lit) for (int i = 0; i < nv; i++) mem_w32(sec + 0x24 + 12 * (uint32_t)i, bright[i]);   /* the game adds it itself */
+        return 0;
+    }
+    gte_world_n += (uint32_t)nv;   /* still a frame that shows the 3D world (hw.c layer_note): else no object is depth tested */
+    double ox, oy, h, w, r[9], t[3];
+    float m[12];
+    gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
+    for (int j = 0; j < 4; j++) {
+        const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
+        m[j] = (float)(h * w * x + ox * z); m[4 + j] = (float)(h * y + oy * z); m[8 + j] = (float)z;
+    }
+    /* the packet, linked in as the game links a face (80011534) */
+    const uint32_t ot = cpu.r[5] + ROOM_KEY * 8u, used = cpu.r[7] + (ROOM_KEY >> 5) * 4u;
+    uint32_t k = mem_r32(par);
+    if ((int32_t)(k + 8) >= (int32_t)mem_r32(par + 8)) k = mem_r32(par + 4);
+    const uint32_t old = mem_r32(ot);
+    mem_w32(k + 4, gpu_room_put(id, m, gte_backface_frame == present_count, k + 4, nroom[id].rd));
+    mem_w32(k, 1u << 24 | (old & 0xFFFFFFu));
+    mem_w32(ot, k);
+    if (!old) { mem_w32(ot + 4, k); mem_w32(used, mem_r32(used) | 0x80000000u >> (ROOM_KEY & 31)); }
+    mem_w32(par, k + 8);
+    return 1;
+}
+int rt_hook_80010e14(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_80010e14, &in, DCLS_ROOM); }
+/* Pickup sprites: the game hides them behind walls only by painting nearer room faces over them. Native rooms are painted
+   first, so there the sprites are depth tested like objects. Without native rooms nothing changes. */
+void f_8008a954(void);
+int rt_hook_8008a954(void) {
+    static int in;
+    if (in || !opt.native_rooms || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
+    const int prev = gte_dcls;
+    in = 1; gte_dcls = DCLS_OBJ;
+    f_8008a954();
+    in = 0; gte_dcls = prev;
+    return 1;
+}
 static int obj_draw(void (*fn)(void), int *in, int cls) {   /* object draw + smoothed characters (cs_*) */
     if (*in) return 0;
     const int k = cs_n ? cs_draw_on(cpu.r[4]) : -1;

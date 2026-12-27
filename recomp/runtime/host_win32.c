@@ -565,6 +565,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_F9) { widescreen_toggle(); return 0; }
+        if (wp == VK_F4 && !(lp & (1 << 29)) && !(lp & (1 << 30))) {     /* experiment: old / native rooms (Alt+F4 still closes) */
+            opt.native_rooms = !opt.native_rooms;
+            snprintf(state_msg, sizeof state_msg, "Native rooms: %s", opt.native_rooms ? "on" : "off");
+            state_msg_time = GetTickCount();
+            return 0;
+        }
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
             static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
             const int n = (int)(sizeof rates / sizeof *rates);
