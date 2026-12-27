@@ -623,6 +623,7 @@ static void why_log(int k) {
 }
 
 /* ---- per triangle (gpu_d3d11.c hw_add): which replacement, if any. dx0..dy1 = the drawing area (inclusive). ---- */
+int tex_active(void) { return n_ent || dump_on; }
 void tex_tag(HwVert *t, int dx0, int dy0, int dx1, int dy1) {
     t[0].rep = t[1].rep = t[2].rep = 0;
     t[0].rrect = t[1].rrect = t[2].rrect = 0;

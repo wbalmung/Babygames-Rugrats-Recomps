@@ -19,6 +19,7 @@ typedef struct {
 } HwVert;
 
 void tex_tag(HwVert *tri, int dx0, int dy0, int dx1, int dy1);   /* texpack.c: rep / rrect of one triangle */
+int tex_active(void);              /* texpack.c: a pack is in use or textures are dumped */
 void tex_bind(void *ctx);          /* texpack.c: atlas (t2), records (t3), sampler (s0) */
 
 /* depth check modes of a draw: none / write z always (room geometry, fills with z 0) / keep the pixel only where

@@ -72,6 +72,7 @@ void tex_upload(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h
 void tex_fill(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void tex_copy(int sx, int sy, int dx, int dy, int w, int h) { (void)sx; (void)sy; (void)dx; (void)dy; (void)w; (void)h; }
 void tex_tag(HwVert *t, int dx0, int dy0, int dx1, int dy1) { (void)t; (void)dx0; (void)dy0; (void)dx1; (void)dy1; }
+int tex_active(void) { return 0; }
 void tex_bind(void *ctx) { (void)ctx; }
 void tex_state(StateIO *s) { (void)s; }   /* texpack.c stores no fields (it only drops its cache on a load) */
 #endif

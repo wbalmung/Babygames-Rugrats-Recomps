@@ -64,11 +64,18 @@ static const char hw_src[] =
     "  o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);\n"
     "  o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
     "struct RI { float3 p : POS; float3 c : COLOR0; float2 t : TEXCOORD0; uint4 a : ATTR0; float4 pl : PLANE0; };\n"
+    "#ifdef NR\n"
+    "Buffer<uint2> mb : register(t6);\n"   /* texture packs: rep, rrect of each texture block (mat_tag), its number in the top half of a.z */
+    "#endif\n"
     "P vs_room(RI i) { float4 v = float4(i.p, 1); P o;\n"
     "  float w = dot(mw, v), x = dot(mx, v) + HP * w, y = dot(my, v) + HP * w;\n"
     "  o.p = float4(x * rt.x - w, w - y * rt.y, mf.z == 0u ? 64.0 : 64.0 * w / max(w + asfloat(mf.z), 1.0), w);\n"   /* mf.z: camera units further away */
     "  if (any(i.pl != 0) && dot(i.pl, me) >= 0) o.p = float4(0, 0, -1, 1);\n"   /* me: the eye in the model's space, times the matrix' determinant */
-    "  o.c = i.c; o.tw = float3(i.t, 1); o.a = uint4(i.a.x, i.a.y | mf.y, i.a.z | mf.x, i.a.w); o.zn = 0; o.r = uint2(0, 0); return o; }\n"
+    "  o.c = i.c; o.tw = float3(i.t, 1); o.a = uint4(i.a.x, i.a.y | mf.y, (i.a.z & 0xFFFFu) | mf.x, i.a.w); o.zn = 0; o.r = uint2(0, 0);\n"
+    "#ifdef NR\n"
+    "  if (i.a.z >> 16) o.r = mb.Load(int(i.a.z >> 16));\n"
+    "#endif\n"
+    "  return o; }\n"
     "Texture2D<uint> vr : register(t0);\n"
     /* texture packs (texpack.c): atlas slices, 2 float4 per record {atlas rect}, {slice, half texel} */
     "Texture2DArray<float4> ta : register(t2);\n"
@@ -663,7 +670,16 @@ static ID3D11PixelShader *ps_objc[2], *ps_objo[2];    /* native objects near the
 static ID3D11InputLayout *layout_r;
 static ID3D11RasterizerState *rs_r[2];                /* [1]: back faces too */
 static ID3D11RasterizerState *rs_rb[2]; static int rs_rb_s, room_bias;   /* the same with the slope bias of rs_w (room_row) */
-static struct { ID3D11Buffer *b; int n, nback, nglass; } rooms[HW_ROOMS];
+static struct { ID3D11Buffer *b; int n, nback, nglass, nmat; uint16_t *mat; } rooms[HW_ROOMS];   /* mat: the texture blocks it uses */
+/* Texture packs on native models: their vertices stay on the GPU, while what a texture block shows, and so its picture, changes with
+   VRAM. So each block (page, palette, colour depth, place in the page: as tex_tag cuts them) has a number, kept in the top half of
+   the vertices' a[2], and the vertex shader looks its picture up in a table (matb), worked out before each batch. */
+#define MAT_MAX 65536
+static struct { uint32_t clut, tp, lim; uint8_t depth; } mats[MAT_MAX];   /* 0 = none */
+static uint32_t mat_val[MAT_MAX][2], mat_seen[MAT_MAX], mat_batch;
+static uint16_t mat_hash[MAT_MAX * 2];
+static int nmat = 1;
+static ID3D11Buffer *matb; static ID3D11ShaderResourceView *matv;
 #define GIDX_MAX 65536
 static uint16_t gidx[GIDX_MAX];                        /* the batch's see-through faces (hw_glass_add); insts gi, gn, gsub */
 static int ngidx;
@@ -1130,8 +1146,86 @@ int hw_room_on(void) {
     }
     return 1;
 }
+static int mat_span(int a, int b, int *start) {   /* as texpack.c span */
+    for (int p = 64; p <= 256; p <<= 1) if (a / p == b / p) { *start = a / p * p; return p; }
+    return 0;
+}
+static unsigned mat_of(const HwRoomVert *v) {
+    const uint32_t lim = v->a[3], depth = v->a[2] & 3;
+    if (!lim && !(v->a[2] & HWF_TEX) || depth == 3) return 0;
+    int bu, bv;
+    const int pu = mat_span((int)(lim & 255), (int)(lim >> 16 & 255), &bu), pv = mat_span((int)(lim >> 8 & 255), (int)(lim >> 24), &bv);
+    if (!pu || !pv) return 0;
+    const uint32_t box = (uint32_t)bu | (uint32_t)bv << 8 | (uint32_t)(bu + pu - 1) << 16 | (uint32_t)(bv + pv - 1) << 24;
+    const uint32_t clut = depth == 2 ? 0 : v->a[0], tp = v->a[1] & 31;
+    uint32_t h = (clut * 2654435761u ^ (box + depth) * 2246822519u ^ tp * 3266489917u); h ^= h >> 15;
+    for (;; h++) {
+        const unsigned k = mat_hash[h % (MAT_MAX * 2)];
+        if (!k) break;
+        if (mats[k].clut == clut && mats[k].tp == tp && mats[k].lim == box && mats[k].depth == depth) return k;
+    }
+    if (nmat >= MAT_MAX) { static int once; if (!once++) rt_logf("hwgpu: too many texture blocks, the rest without texture packs\n"); return 0; }
+    mats[nmat].clut = clut; mats[nmat].tp = tp; mats[nmat].lim = box; mats[nmat].depth = (uint8_t)depth;
+    mat_hash[h % (MAT_MAX * 2)] = (uint16_t)nmat;
+    return (unsigned)nmat++;
+}
+static void mat_tag(int k, int i) {   /* block k for run i's drawing area */
+    if (mat_seen[k] == mat_batch) return;
+    mat_seen[k] = mat_batch;
+    HwVert t[3];
+    memset(t, 0, sizeof t);
+    t[0].flags = HWF_TEX | mats[k].depth; t[0].clut = mats[k].clut; t[0].tpage = mats[k].tp; t[0].uvlim = mats[k].lim;
+    tex_tag(t, runs[i].x0, runs[i].y0, runs[i].x1, runs[i].y1);
+    mat_val[k][0] = t[0].rep; mat_val[k][1] = t[0].rrect;
+}
+static void mat_update(void) {   /* before a batch is drawn */
+    static int had;
+    int any = 0;
+    if (!tex_active() && !had) return;
+    mat_batch++;
+    for (int i = 0; i < nruns; i++) {
+        const int in = runs[i].mesh;
+        if (in < 0 || !insts[in].room) continue;
+        any = 1;
+        if ((insts[in].room - 1) & HWR_LOOSE) {
+            for (int j = insts[in].gi; j < insts[in].gi + insts[in].gn; j += 3) if (loose_v[j].a[2] >> 16) mat_tag((int)(loose_v[j].a[2] >> 16), i);
+        } else for (int j = 0; j < rooms[insts[in].id].nmat; j++) mat_tag(rooms[insts[in].id].mat[j], i);
+    }
+    had = tex_active();
+    if (!any) return;
+    if (!matb) {
+        D3D11_BUFFER_DESC d = { sizeof mat_val, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0, 0 };
+        if (FAILED(ID3D11Device_CreateBuffer(dev, &d, NULL, &matb))) { matb = NULL; return; }
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd; memset(&sd, 0, sizeof sd);
+        sd.Format = DXGI_FORMAT_R32G32_UINT; sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sd.Buffer.NumElements = MAT_MAX;
+        ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)matb, &sd, &matv);
+    }
+    D3D11_BOX b = { 0, 0, 0, (UINT)nmat * 8, 1, 1 };
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)matb, 0, &b, mat_val, 0, 0);
+    ID3D11DeviceContext_VSSetShaderResources(ctx, 6, 1, &matv);
+}
+static int hw_room_buf(int id, const HwRoomVert *v, int n, int nback, int nglass);
 int hw_room_set(int id, const HwRoomVert *v, int n, int nback, int nglass) {
     if (!shaders_ok || id < 0 || id >= HW_ROOMS || n + nglass <= 0) return 0;
+    const int c = n + nglass;
+    HwRoomVert *t = malloc((size_t)c * sizeof *t);
+    uint16_t *mt = malloc((size_t)(c / 3 + 1) * sizeof *mt);
+    if (!t || !mt) { free(t); free(mt); return 0; }
+    memcpy(t, v, (size_t)c * sizeof *t);
+    int nm = 0;
+    mat_batch++;
+    for (int j = 0; j + 2 < c; j += 3) {
+        const unsigned k = mat_of(t + j);
+        for (int q = 0; q < 3; q++) t[j + q].a[2] = (t[j + q].a[2] & 0xFFFFu) | k << 16;
+        if (k && mat_seen[k] != mat_batch) { mat_seen[k] = mat_batch; mt[nm++] = (uint16_t)k; }
+    }
+    const int ok = hw_room_buf(id, t, n, nback, nglass);
+    free(t);
+    if (!ok) { free(mt); return 0; }
+    free(rooms[id].mat); rooms[id].mat = mt; rooms[id].nmat = nm;
+    return 1;
+}
+static int hw_room_buf(int id, const HwRoomVert *v, int n, int nback, int nglass) {
     for (int i = 0; i < ninst; i++) if (insts[i].room && insts[i].id == id) { hw_flush(); break; }   /* queued with the old contents */
     D3D11_BUFFER_DESC d = { (UINT)(n + nglass) * (UINT)sizeof *v, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 };
     D3D11_SUBRESOURCE_DATA sd = { v, 0, 0 };
@@ -1188,6 +1282,10 @@ void hw_glass_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int t
     hw_room_add(id, m, flags, tpw, pick ? twosided : twosided | HWR_GLASS, cx0, cy0, cx1, cy1);
     glass_i = glass_c = glass_s = 0;
 }
+static void loose_put(const HwRoomVert *v, int n) {
+    memcpy(loose_v + nloose, v, (size_t)n * sizeof *v);
+    for (int j = 0; j < n; j++) { const unsigned k = mat_of(v + j / 3 * 3); loose_v[nloose + j].a[2] = (v[j].a[2] & 0xFFFFu) | k << 16; }
+}
 void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomVert *v, int n, int solid, int sub, float nearer, int cx0, int cy0, int cx1, int cy1) {
     if (!S || !zrv || n <= 0 || n > LOOSE_MAX) return;
     if (!lvb) {
@@ -1204,12 +1302,12 @@ void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomV
         if (insts[in].room == room && insts[in].flags[0] == flags && insts[in].flags[1] == tpw && insts[in].gsub == sub && insts[in].nearer == nearer &&
             insts[in].gi + insts[in].gn == nloose && !memcmp(insts[in].m, mm, sizeof mm) &&
             runs[l].x0 == cx0 && runs[l].y0 == cy0 && runs[l].x1 == cx1 && runs[l].y1 == cy1) {
-            memcpy(loose_v + nloose, v, (size_t)n * sizeof *v);
+            loose_put(v, n);
             nloose += n; insts[in].gn += n;
             return;
         }
     }
-    memcpy(loose_v + nloose, v, (size_t)n * sizeof *v);
+    loose_put(v, n);
     memcpy(insts[ninst].m, mm, sizeof mm); memset(insts[ninst].eye, 0, sizeof insts[ninst].eye);
     insts[ninst].flags[0] = flags; insts[ninst].flags[1] = tpw; insts[ninst].id = -1; insts[ninst].room = room;
     insts[ninst].fresh = zr_new; zr_new = 0;
@@ -1656,6 +1754,7 @@ void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) { oc_nb = oc_nv = 0; return; }
     gt_begin();
+    mat_update();
     if (dirty_y0 <= dirty_y1) {
         D3D11_BOX box = { 0, (UINT)dirty_y0, 0, 1024, (UINT)dirty_y1 + 1, 1 };
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)vtex, 0, &box, vram + dirty_y0 * 1024, 2048, 0);

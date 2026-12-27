@@ -400,10 +400,9 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   sorted by a depth buffer, instead of being projected, split and sorted face by face by the game's code. Objects and
   pickup sprites are tested against that depth. Props and characters are drawn the same way (every character part is a
   rigid model), with their see-through faces (sorted back to front), and so are shadows, pickup sprites, particles and the
-  sky, the posed parents in the hub and the heads on Mini-Golf's player screen. The game still picks what is drawn, and
-  text, the HUD, menus and fades too; texture packs still work on those. At the camera the game's own rules decide which faces of a prop are left out
-  (all of them once the camera is inside it). Needs `depthfix`. Known differences: texture packs are ignored on what is
-  drawn natively; from right below Stu a dark patch of his shorts shows on his thigh; a wall right at the camera can show where the game leaves it out, and is cut off at the lens instead of
+  sky, the posed parents in the hub and the heads on Mini-Golf's player screen. So are
+  text, the HUD, menus and fades. The game still picks what is drawn. Texture packs work on all of it. At the camera the game's own rules decide which faces of a prop are left out
+  (all of them once the camera is inside it). Needs `depthfix`. Known differences: from right below Stu a dark patch of his shorts shows on his thigh; a wall right at the camera can show where the game leaves it out, and is cut off at the lens instead of
   filling the screen; polygons over the PS1's size limit are drawn (a lamp post at the edge of the wide view in Reptar
   2010), unless the object would fill much of the view: then those over the middle of it or right at the lens are left out. The CPU and SDL renderers ignore the
   option. Debug: `RUGRATS_NATIVEOBJ=0` = rooms only (a number over 1 = props from that distance only),
