@@ -520,9 +520,10 @@ static int fp_trunk(int part) {
     return y <= y0 && y > y1 && dx * dx + dz * dz < 100.0 * 100.0;
 }
 int rt_hook_80010084(void) {
-    if (!fp_draw || cpu.r[31] != 0x80032accu) return 0;
+    int studio_obj_native(void);   /* studio_render.c */
+    if (!fp_draw || cpu.r[31] != 0x80032accu) return studio_obj_native();
     const int part = (int)cpu.r[16];
-    return part == fp_headj || fp_depth < 0 || (!opt.fp_limbs && !fp_trunk(part));   /* 1 = not drawn */
+    return part == fp_headj || fp_depth < 0 || (!opt.fp_limbs && !fp_trunk(part)) || studio_obj_native();   /* 1 = not drawn */
 }
 
 /* ---- Smooth Cutscenes (Reptar hooks.c "Smooth cutscenes") -----------------------------------------------------------

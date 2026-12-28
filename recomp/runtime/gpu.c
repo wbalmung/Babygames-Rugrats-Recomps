@@ -3822,7 +3822,11 @@ static void exec_poly(uint32_t *f) {
 
 #include "gpu_pic.h"   /* native 2D: text, HUD, menus, fades */
 #include "drawlist.h"  /* the native draw list */
+#ifndef GAME_STUDIO   /* calls Search for Reptar's own routines */
 #include "shapelib.h"
+#else
+static void text_drop(void) {}
+#endif
 
 static void exec_rect(uint32_t *f) {
     int op = f[0] >> 24;

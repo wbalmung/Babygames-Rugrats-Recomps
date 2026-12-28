@@ -70,6 +70,9 @@ HOOKS = {
     0x80011838: "room quad face setup (Reptar 800113c8): same as 8001174c",
     0x800101f8: "mesh tri face setup (Reptar 80010174): faces reaching behind the camera",
     0x80010360: "mesh quad face setup (Reptar 800102dc): same as 800101f8",
+    0x80071864: "pickup sprites (Reptar 8008a954): DCLS_OBJ with the native renderer only",
+    0x80022fdc: "link a packet into the ordering table (Reptar 80021f78; native renderer: loose polygons)",
+    0x800231d8: "link a packet into the ordering table by depth (Reptar 8002214c; native renderer: loose polygons)",
 }
 STEP_HOOKS = {      # addiu address -> purpose: rt = rs + rt_step_XXXXXXXX(imm)
     0x8007d020: "golf power meter going back (8007cf0c): PS1 speed at any frame rate",

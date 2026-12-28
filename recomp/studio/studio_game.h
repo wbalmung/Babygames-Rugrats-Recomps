@@ -31,5 +31,18 @@
 #define GAME_RESUME_ANY 1
 #define GAME_RESUME_PC 0x8001d4bcu
 #define GAME_STATE_RA 0u   /* (Reptar's chain check only) */
+/* nativemesh.h: see game.h. The model renderer 80010084 and the room renderer 800112a8 are Reptar's with one more word in the draw
+   parameters (0x800E1D90) before +0x10, and a texture offset table at +0x60: rooms 0x800E23C0, a pointer each; objects 16 bytes each,
+   the pointer at +8. A face whose page has GAME_TEXMOVE set gives its entry instead of a palette */
+#define GAME_OT 0x800D1C18u
+#define GAME_ROOM_RA 0x80034AC8u
+#define GAME_BONE_RA 0x80032ACCu
+#define GAME_ICON_RA 1u   /* not found yet */
+#define GAME_PKT_WRAP 0x800112a4u
+#define GAME_PAR 4u
+#define GAME_MODEL_NV 8u
+#define GAME_FAR_ROOM 13250
+#define GAME_FAR_OBJ 13250
+#define GAME_TEXMOVE 0x60u
 /* Discord: no application of its own yet (ini [discord] client_id can give one) */
 #define GAME_DISCORD_ID ""

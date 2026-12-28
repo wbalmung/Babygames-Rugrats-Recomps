@@ -32,6 +32,16 @@
 #define GAME_STATE_RA 0x8001d0a8u
 /* savestate.c: the function a loaded state resumes at (the frame pacing call) */
 #define GAME_RESUME_PC 0x8001ceb4u
+/* nativemesh.h: the ordering table, return addresses of the room draw's and the bones' calls, how much further the draw parameters
+   from +0x10 on lie, the vertex count in a model, and the depths past which the game draws no room face / object face */
+#define GAME_OT 0x800CE238u
+#define GAME_ROOM_RA 0x800339A0u
+#define GAME_BONE_RA 0x80032348u
+#define GAME_ICON_RA 0x80094f3cu   /* HUD and menu icons */
+#define GAME_PAR 0u
+#define GAME_MODEL_NV 0x10u
+#define GAME_FAR_ROOM 16250
+#define GAME_FAR_OBJ 16000
 /* discord.c: the project's own Discord application */
 #define GAME_DISCORD_ID "1570819608427110562"
 

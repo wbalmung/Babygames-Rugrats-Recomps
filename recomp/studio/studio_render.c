@@ -70,7 +70,38 @@ static int dcls_run(void (*fn)(void), int *inside, int cls) {
 void f_800112a8(void);
 void f_80032184(void);
 void f_80032554(void);
-int rt_hook_800112a8(void) { static int in; return dcls_run(f_800112a8, &in, DCLS_ROOM); }
+/* ---- native renderer: rooms and objects from their meshes (Reptar's code, runtime/nativemesh.h) ---- */
+#include "game.h"
+#include "gpu_d3d11.h"
+int hooks_cutscene_running(void);   /* studio_opts.c */
+void gte_proj_params(double *ox, double *oy, double *h, double *w);
+void gte_cam(double r[9], double t[3]);
+#include "nativemesh.h"
+static void near_count(int lens, int kept) { (void)lens; (void)kept; }   /* no object here is let through the near cull */
+/* Loose polygons (Reptar hooks.c loose_link): sprites, shadows and particles the game links itself are made native ones where their
+   corners are known in camera space, so walls and objects hide them. RUGRATS_NATIVELOOSE=0 = off, RUGRATS_NATIVELOOSELOG=1 = who links what */
+static int native_on(void) { return opt.native_rooms && opt.depthfix && gpu_hw_on() && hw_room_on(); }
+static void loose_link(void) {
+    static int on = -1, lg;
+    if (on < 0) { const char *e = getenv("RUGRATS_NATIVELOOSE"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_NATIVELOOSELOG") != NULL; }
+    if (!on || !native_on()) return;
+    const uint32_t p = cpu.r[5], op = mem_r32(p + 4) >> 24;
+    if (op < 0x20 || op > 0x3f) { if (lg && present_count % 100 == 0) rt_logf("loose other: code %02x ra %08x class %d\n", op, cpu.r[31], gte_dcls); return; }
+    const int done = gpu_loose_poly(p, NULL, gte_dcls == DCLS_OBJ ? 0 : -1);
+    if (lg && present_count % 100 == 0) rt_logf("loose %s: code %02x ra %08x class %d\n", done ? "native" : "left", op, cpu.r[31], gte_dcls);
+}
+int rt_hook_80022fdc(void) { loose_link(); return 0; }
+int rt_hook_800231d8(void) { loose_link(); return 0; }
+void f_80071864(void);
+int rt_hook_80071864(void) {
+    static int in;
+    if (in || !native_on()) return 0;
+    const int prev = gte_dcls;
+    in = 1; gte_dcls = DCLS_OBJ; f_80071864(); in = 0; gte_dcls = prev;
+    return 1;
+}
+int studio_obj_native(void) { return obj_native() != 0; }
+int rt_hook_800112a8(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_800112a8, &in, DCLS_ROOM); }
 int rt_hook_80032184(void) { static int in; return dcls_run(f_80032184, &in, DCLS_OBJ); }
 void fp_draw_set(uint32_t obj);   /* studio_opts.c: First Person Camera */
 int rt_hook_80032554(void) {

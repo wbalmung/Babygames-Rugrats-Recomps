@@ -24,6 +24,9 @@ static struct { uint32_t addr; unsigned at; int n; } dl_batch[DL_BATCH];
 static int dl_lg;
 
 int dl_on(void) {
+#ifdef GAME_STUDIO
+    return 0;   /* its table is not hooked yet: the pieces go into it as packets */
+#endif
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVELIST"); on = e ? atoi(e) != 0 : 1; dl_lg = getenv("RUGRATS_NATIVELISTLOG") != NULL; }
     return on && gpu_pic_on();
