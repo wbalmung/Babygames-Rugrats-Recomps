@@ -1986,6 +1986,7 @@ static void loose_mark(uint32_t w) {
 }
 void gpu_blit(int x, int y, int w, int h) { hw_area(x, y, w, h, HWF_BLIT, 0); }
 int hw_native_on(void) { return hw_s && opt.native_rooms; }
+int hw_native_want(void) { return opt.native_rooms != 0; }   /* the same while the target is still being made */
 static void room_mark(uint32_t w) {
     const unsigned k = w & 0xFFFFu;
     if (!hw_s || k >= ROOM_SLOTS || room_q[k].addr != gpu_src_addr || !hw_room_on()) return;

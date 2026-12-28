@@ -341,7 +341,7 @@ static const char hw_src[] =
     "  int2 np = int2(uint2(i.p.xy) / cfg.x) + int2(int(cf2.y >> 1), 0);\n" /* native pixel (dither pattern, blits) */
     "  uint kind = (fl >> 12) & 3u;\n"
     "  if (kind == 1u) { o.c = C15(i.a.x); return o; }\n"
-    "  if (kind == 2u) { o.c = C15(V(np.x, np.y)); return o; }\n"
+    "  if (kind == 2u) { o.c = C15((i.a.y & 0x10000000u) != 0u ? st.Load(int4(np, 8, 0)) : V(np.x, np.y)); return o; }\n"
     "  bool semi = (fl & 16u) != 0;\n"
     "  int r = int(floor(i.c.r + 0.5)), g = int(floor(i.c.g + 0.5)), b = int(floor(i.c.b + 0.5));\n"
     "  int d = (fl & 128u) != 0 ? DT[(np.y & 3) * 4 + (np.x & 3)] : 0;\n"
@@ -715,7 +715,7 @@ static uint32_t mat_val[MAT_MAX][4], mat_seen[MAT_MAX], mat_batch;
 static uint16_t mat_hash[MAT_MAX * 2];
 static int nmat = 1;
 static ID3D11Buffer *matb; static ID3D11ShaderResourceView *matv;
-int hw_native_on(void);
+int hw_native_on(void), hw_native_want(void);
 #include "texstore.h"
 #define GIDX_MAX 65536
 static uint16_t gidx[GIDX_MAX];                        /* the batch's see-through faces (hw_glass_add); insts gi, gn, gsub */
@@ -928,17 +928,8 @@ static int init_shared(void) {
     d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     ID3D11Device_CreateDepthStencilState(dev, &d, &ds_pre);
 
-    D3D11_TEXTURE2D_DESC t = { 0 };
-    t.Width = 1024; t.Height = 512; t.MipLevels = 1; t.ArraySize = 1;
-    t.Format = DXGI_FORMAT_R16_UINT;
-    t.SampleDesc.Count = 1;
-    t.Usage = D3D11_USAGE_DEFAULT;
-    t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    ID3D11Device_CreateTexture2D(dev, &t, NULL, &vtex);
-    if (vtex) ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)vtex, NULL, &vsrv);
-
     verts = malloc(VB_MAX * sizeof(HwVert));
-    shaders_ok = vs && ps && layout && vb && cb && bs_dual && bs_sub && rs && vsrv && verts && ds_off && ds_write && ds_test && ds_pre && bs_none;
+    shaders_ok = vs && ps && layout && vb && cb && bs_dual && bs_sub && rs && verts && ds_off && ds_write && ds_test && ds_pre && bs_none;
     if (!shaders_ok) rt_logf("hwgpu: setup failed\n");
     for (int k = 0; k < NSH; k++) sh_ss[k] = *sh_slot(k);
     if (shaders_ok) mesh_init();
@@ -1152,6 +1143,7 @@ static int pic_make(int s, int n) {
     return 1;
 }
 int hw_begin(int s) {
+    st_epoch += 1u << 20;   /* writes to video memory were not counted without a target */
     const int want = gpu_msaa();
     if (S == s && rt && ns_req == want) return 1;
     hw_end();
@@ -1302,8 +1294,10 @@ static void mat_tag(int k, int i, int nt) {   /* block k for run i's drawing are
     if (mat_val[k][0] != t[0].rep || mat_val[k][1] != t[0].rrect || mat_val[k][2] != (uint32_t)a) matb_new = 1;
     mat_val[k][0] = t[0].rep; mat_val[k][1] = t[0].rrect; mat_val[k][2] = (uint32_t)a;
 }
+static void tri_box(const HwVert *t, int n, float *b);
 static void mat_update(void) {   /* before a batch is drawn */
     static int had;
+    float had_b[4] = { 0 };
     const int nt = st_on() && st_init(), act = tex_active() || nt;
     int any = 0;
     vr_need = 1;
@@ -1323,7 +1317,14 @@ static void mat_update(void) {   /* before a batch is drawn */
         for (int s = 0; nt && s < nsegs; s++)
             for (int t = segs[s].first; t < segs[s].first + segs[s].n; t += 3) {
                 if (vmat[t / 3]) mat_tag(vmat[t / 3], segs[s].run, nt);
-                else if ((verts[t].flags >> 12 & 3) == 2) vr_need = 1;   /* shows VRAM itself */
+                else if ((verts[t].flags >> 12 & 3) == 2) {   /* a picture uploaded to the screen */
+                    float b[4];
+                    tri_box(verts + t, 3, b);
+                    if (t == segs[s].first || memcmp(b, had_b, sizeof b))   /* once for its two triangles */
+                        st_blit((int)(b[0] / (float)S), (int)(b[1] / (float)S), ((int)b[2] + S - 1) / S, ((int)b[3] + S - 1) / S);
+                    memcpy(had_b, b, sizeof b);
+                    for (int q = t; q < t + 3; q++) verts[q].tpage |= 1u << 28;
+                }
             }
         if (!st_over || pass) break;
         st_clear();
@@ -1979,13 +1980,30 @@ static void x_draw(void) {
     if (set) ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv);
 }
 static void flush_pic(void);
+/* the GPU's copy of video memory: GPU (legacy) reads its textures there. The native renderer has its own (texstore.h) and never makes one,
+   unless it runs out of something (a table or the store full, a texture window on a native model) */
+static void vram_copy(void) {
+    static int tried;
+    if (tried) return;
+    tried = 1;
+    D3D11_TEXTURE2D_DESC t = { 0 };
+    t.Width = 1024; t.Height = 512; t.MipLevels = 1; t.ArraySize = 1;
+    t.Format = DXGI_FORMAT_R16_UINT;
+    t.SampleDesc.Count = 1;
+    t.Usage = D3D11_USAGE_DEFAULT;
+    t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Device_CreateTexture2D(dev, &t, NULL, &vtex);
+    if (vtex) ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)vtex, NULL, &vsrv);
+    rt_logf("hwgpu: %s\n", vsrv ? "a copy of video memory for the textures" : "no memory for a copy of video memory");
+    hw_mark(0, 511);
+}
 void hw_flush(void) {
     rd_x0 = 1 << 30; rd_x1 = -1;
     if (!S || !nverts) { oc_nb = oc_nv = 0; return; }
     gt_begin();
     mat_update();
-    if (vr_need) gpu_tx_sync();
-    if (vr_need && dirty_y0 <= dirty_y1) {
+    if (vr_need) { vram_copy(); gpu_tx_sync(); }
+    if (vr_need && vtex && dirty_y0 <= dirty_y1) {
         D3D11_BOX box = { 0, (UINT)dirty_y0, 0, 1024, (UINT)dirty_y1 + 1, 1 };
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)vtex, 0, &box, vram + dirty_y0 * 1024, 2048, 0);
         hw_prof_rows += (uint64_t)(dirty_y1 - dirty_y0 + 1);
