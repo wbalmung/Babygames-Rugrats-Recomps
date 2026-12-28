@@ -407,9 +407,9 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   (`RUGRATS_NATIVEMOVIE=0` = old). The pieces are put in order in a list of
   the renderer's own instead of the PS1 ordering table (`RUGRATS_NATIVELIST=0` = old). Characters' bones
   are followed without rounding (`RUGRATS_EXACTBONE=0` = old). The game's matrix routines run as plain arithmetic
-  with the same results in every renderer (`RUGRATS_MATMATH=0` = GTE, `2` = compare both). The picture it draws into covers
-  only the upper half of the PS1's video memory, where the game's two pictures are: half the graphics memory
-  (`RUGRATS_HALFTARGET=0` = all of it). The sky, the water, the shadows under characters and pickup sprites are put on the screen without
+  with the same results in every renderer (`RUGRATS_MATMATH=0` = GTE, `2` = compare both). The game's two pictures
+  are drawn into two targets of their own instead of one shaped like the PS1's video memory, with less than half of its graphics memory
+  (`RUGRATS_TWOPICS=0` = side by side in one, `RUGRATS_HALFTARGET=0` = all of video memory). The sky, the water, the shadows under characters and pickup sprites are put on the screen without
   the GTE (`runtime/project.h`; `RUGRATS_NATIVEPROJ=0` = old, `2` = compare), the sprites without rounding to whole units
   (`RUGRATS_EXACTSPRITE=0` = old).
   The images the game loads are copied straight from its memory into a sheet of our own instead of the PS1's video memory
