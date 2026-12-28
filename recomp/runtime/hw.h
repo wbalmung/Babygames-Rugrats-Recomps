@@ -287,6 +287,7 @@ typedef struct {
     char saves[1024];
 } Options;
 extern Options opt;
+void opt_depthfix(void);   /* host_common.c: after a change of render_fixes or native_rooms */
 int hooks_movie_active(void);       /* 1 while the movie player (8008b448) runs */
 
 /* mods.c (see recomp/MODDING.md) */

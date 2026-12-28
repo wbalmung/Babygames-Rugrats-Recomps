@@ -568,7 +568,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_F9) { widescreen_toggle(); return 0; }
 #ifndef GAME_STUDIO
         if (wp == VK_F4 && !(lp & (1 << 29)) && !(lp & (1 << 30))) {     /* GPU (legacy) / GPU (native), not saved (Alt+F4 still closes) */
-            opt.native_rooms = opt.renderer && !opt.native_rooms;
+            opt.native_rooms = opt.renderer && !opt.native_rooms; opt_depthfix();
             if (opt.renderer) opt.renderer_row = 1 + opt.native_rooms;
             snprintf(state_msg, sizeof state_msg, "Renderer: %s", opt.renderer ? opt.native_rooms ? "GPU (native)" : "GPU (legacy)" : "CPU (native needs the GPU)");
             state_msg_time = GetTickCount();
@@ -1285,7 +1285,7 @@ static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fu
 static void ap_title(void) { update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 #ifndef GAME_STUDIO
-static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; ap_res(); }
+static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; opt_depthfix(); ap_res(); }
 #endif
 static void show_vsync(int v, char *out, int n) {
     if (!v) snprintf(out, n, "Off");

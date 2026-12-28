@@ -1033,7 +1033,7 @@ int hw_scale(void) { return S; }
    half the graphics memory. Anything drawn or shown further down after all brings the whole height back (tall_need).
    RUGRATS_HALFTARGET=0 = always the whole height; tests: 2 = the whole height comes back after RUGRATS_HALFTARGETAT (200) pictures, 3 = and there is no
    memory for it */
-static int TH = 512, tall_need, tall_no, th_test;
+static int TH = 512, tall_need, tall_no, th_test, th_in;
 int hw_target_h(void) { return S ? TH : 512; }
 static int th_want(void) {
     static int on = -1;
@@ -1053,6 +1053,7 @@ static void th_check(void) {   /* between frames: another height? */
     if (S && TH == 256 && th_test >= 2 && ++n == at) tall_need = 1;
     if (!S || (TH == th_want() && PW == pw_want())) return;
     const int s = S, was = TH;
+    th_in = 1;
     gpu_native_sync();   /* the new target starts as a copy of VRAM */
     hw_end();
     hw_mark(0, 511);
@@ -1062,6 +1063,7 @@ static void th_check(void) {   /* between frames: another height? */
         free_target();
         hw_begin(s);
     }
+    th_in = 0;
 }
 int hw_samples_req(void) { return ns_req; }
 int hw_samples(void) { return S ? NS : 0; }
@@ -1139,6 +1141,7 @@ int hw_begin(int s) {
     const int want = gpu_msaa();
     if (S == s && rt && ns_req == want) return 1;
     hw_end();
+    if (!th_in) tall_need = tall_no = 0;   /* a setting changed: try the small targets again */
     if (!init_shared()) return 0;
     ns_req = want;
     int n = want;

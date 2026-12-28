@@ -36,7 +36,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | Right stick (Xbox / Sony pad), J / L / I / K | Turn the camera around the player / look up-down (F1 rows "Right-stick camera" Off / On / On, auto-center and "Camera up/down" Normal / Inverted; ini `[input] rstick_camera` 0/1/2 default 1, `rstick_invert`). Once turned, the camera keeps that world direction and always eases back (about 1 s, walking or not) to the game's own follow distance after walls pushed it in; auto-center hands it back to the game after 1.5 s without the stick. R1 (the game's own "camera behind the player" button, whatever it is bound to) snaps the turned camera behind the player at once, like the original; the stick keeps control afterwards. In tunnels it stops at the walls / ceiling (uses the level's collision grid). Debug: `RUGRATS_RCAM`, test input `RUGRATS_RSTICK=<t60 from>:<t60 to>:<x>:<y>,...` |
 | F1, either stick click (pad) | Options menu (pauses the game; saves to `rugrats.ini`) |
 | F3 | FPS counter on/off (top-right; also an F1 menu row, ini `[video] fps_counter`) |
-| F4 | experiment, GPU renderer only: Renderer: GPU (legacy) / GPU (native) (see "Native renderer"; not saved) |
+| F4 | GPU renderer only: Renderer: GPU (legacy) / GPU (native) (see "Native renderer"; not saved) |
 | F5 / F7 | quick save / quick load (slot 1-4; also in the F1 menu for pads) |
 | F6 | next quick save slot |
 | F9 | toggle widescreen (off, and back to the shape it had) |
@@ -395,8 +395,8 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
 - **Renderer Fixes** (F1 Video row, `render_fixes` in `[video]`, default 1, `RUGRATS_RENDERFIXES=0/1`; since 2026-11-26 one
   row for the three parts below, which were separate rows; an older ini with any of `depthfix` / `dupfix` / `objsort` = 0
   starts with it off). The parts keep their own debug switches (`RUGRATS_DEPTHFIX`, `RUGRATS_DUPFIX`, `RUGRATS_OBJSORT`).
-- **Native renderer** (experiment, not the default; Windows, Linux and Android; F1 row "Renderer" = "GPU (native)", ini `[video]
-  renderer = 2`, F4 switches it while playing, `RUGRATS_NATIVEROOMS=0/1`; the usual GPU renderer is "GPU (legacy)" there): room pieces are read from the level data, kept as meshes on the GPU and
+- **Native renderer** (the default since 2026-12-28; Windows, Linux and Android; F1 row "Renderer" = "GPU (native)", ini `[video]
+  renderer = 2`, F4 switches it while playing, `RUGRATS_NATIVEROOMS=0/1`; the older GPU renderer is "GPU (legacy)" there; the depth check of Renderer Fixes is always on with it): room pieces are read from the level data, kept as meshes on the GPU and
   sorted by a depth buffer, instead of being projected, split and sorted face by face by the game's code. Objects and
   pickup sprites are tested against that depth. Props and characters are drawn the same way (every character part is a
   rigid model), with their see-through faces (sorted back to front), and so are shadows, pickup sprites, particles and the
@@ -430,7 +430,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   `RUGRATS_NATIVEOBJLOG=1`, `RUGRATS_NATIVEGLASS=0` (see-through faces), `RUGRATS_NATIVELOOSE=0` (shadows, sprites, sky;
   `RUGRATS_NATIVELOOSELOG=1` = which ones are left), `RUGRATS_NATIVENEAR=0` (props beside the camera),
   `RUGRATS_NATIVEPOSED=0` (posed parents, Stu's crate), `RUGRATS_NATIVEICON=0` (Mini-Golf heads), `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = nothing left out), `RUGRATS_BEHINDOBJ=1` (also the legacy renderer: cutscene faces that reach behind the camera and are too big for the PS1 are drawn),
-  `RUGRATS_NATIVESLOPE=0` (props sink into walls seen from a sharp angle), `RUGRATS_NATIVESOLID=0` (Linux / Android: textures without see-through texels get no cheaper shader; same picture), `RUGRATS_NATIVE2D=0` (text, HUD, menus, fades),
+  `RUGRATS_NATIVESLOPE=0` (props sink into walls seen from a sharp angle), `RUGRATS_NATIVESOLID=0` (Linux / Android: textures without see-through texels get no cheaper shader; same picture), `RUGRATS_NATIVELEAN=0` (Linux / Android: no simpler shader for ordinary textures; same picture), `RUGRATS_NATIVEDECO=0` (Linux / Android: seasonal decorations sorted by the other depth buffer, slower on phones), `RUGRATS_NATIVE2D=0` (text, HUD, menus, fades),
   `RUGRATS_ACTORGAP=<units>` (default 24, how far characters are pulled in front of what they touch),
   `RUGRATS_GLASSBOX=0` turns off the quick bounding-box check of held glass (not only for native rooms; same picture).
 - **Hide objects behind walls** (part of Renderer Fixes; `opt.depthfix`). The game sorts room polygons by their
@@ -626,7 +626,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   midpoint the exact average of its two ends as drawn (their sub-pixel positions where they have one). Side effect:
   textured split walls line up better (toy store brick mortar no longer steps at split edges). Needs Sub-pixel 3D on.
 
-**GPU renderer** (`renderer=1` in `[video]`, default; used at every internal resolution including 1x; F1 row "Renderer"; `RUGRATS_RENDERER=0/1`;
+**GPU renderer** (`renderer=1` in `[video]`, "GPU (legacy)" in Rugrats, where the native one is the default; used at every internal resolution including 1x; F1 row "Renderer"; `RUGRATS_RENDERER=0/1/2`;
 `runtime/gpu_d3d11.c`): the hi-res VRAM is a D3D11 render target (RGBA8, 5-bit values / 31, mask bit in alpha)
 instead of the threaded software shadow. Every polygon, sprite, line, fill and upload is drawn into it by a pixel
 shader that does the PS1 texel / CLUT / texture window / shading / dither logic, reading textures from a copy of the

@@ -161,6 +161,9 @@ int ini_set(const char *path, const char *sec, const char *key, const char *val)
 }
 
 /* ---- options ------------------------------------------------------------ */
+/* the native renderer cannot draw without the depth check: it is on there whatever Renderer Fixes says (without it all was drawn
+   the old way, on the whole target) */
+void opt_depthfix(void) { opt.depthfix = opt.render_fixes || opt.native_rooms; }
 void config_load(void) {
     opt.volume = ini_int("audio", "volume", 100);
     opt.clean = ini_int("audio", "clean", 1) != 0;
@@ -184,8 +187,12 @@ void config_load(void) {
     opt.internal = ini_int("video", "internal", 2);
     opt.subpixel = ini_int("video", "subpixel", 2); /* 0 off, 1 near only, 2 on (default) */
     if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2;
-    opt.renderer_row = ini_int("video", "renderer", 1);   /* 0 CPU, 1 GPU (default), 2 GPU (native) */
-    if (opt.renderer_row < 0 || opt.renderer_row > 2) opt.renderer_row = 1;
+#ifndef GAME_STUDIO
+    opt.renderer_row = ini_int("video", "renderer", 2);   /* 0 CPU, 1 GPU (legacy), 2 GPU (native), the default since 2026-12-28 */
+    if (opt.renderer_row < 0 || opt.renderer_row > 2) opt.renderer_row = 2;
+#else
+    opt.renderer_row = ini_int("video", "renderer", 1) != 0;   /* 0 CPU, 1 GPU: no native one there */
+#endif
     opt.renderer = opt.renderer_row != 0;
     opt.late_present = ini_int("video", "overlap", 0) != 0;
     opt.analog_move = ini_int("input", "analog_move", 1) != 0;
@@ -338,6 +345,7 @@ void config_env(void) {
 #ifdef __ANDROID__
     if (e) opt.objsort = opt.render_fixes && opt.objsort_row;   /* the separate row still applies */
 #endif
+    opt_depthfix();
     if ((e = getenv("RUGRATS_DEPTHFIX"))) opt.depthfix = atoi(e) != 0;
     if ((e = getenv("RUGRATS_DUPFIX"))) opt.dupfix = atoi(e) != 0;
     if ((e = getenv("RUGRATS_OBJSORT"))) opt.objsort = atoi(e) != 0;

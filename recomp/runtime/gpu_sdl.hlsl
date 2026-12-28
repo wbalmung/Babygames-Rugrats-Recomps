@@ -28,8 +28,8 @@
 #define CREG register(b0, space3)
 #endif
 /* rt: 2/W, 2/H, 1/s, 0.5/s; cfg: s, pass, depth gap k, objsort k; ex: room-obj k, slope, span, floor k;
-   cf2.x: anisotropic taps (1 = off), cf2.y: show taps, cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
-   cf3.y: half-pixel offset (float, 0.5 / F), cf3.z: supersampling factor F (ps_res) */
+   cf2.x: anisotropic taps (1 = off), cf2.y: bit 0 show taps, from bit 1 the VRAM column the picture starts at (gpu_sdl.c PX), cf2.z: prop sort, cf2.w: posed k; cf3.x: alpha = blend factor,
+   cf3.y: half-pixel offset (float, 0.5 / F), cf3.w: where the picture starts (float, PX * s; only x), cf3.z: supersampling factor F (ps_res) */
 #if defined(OCC)
 /* occlusion boxes (gpu_sdl.c oc_test, built with -D OCC; SDL_GPU has no occlusion queries): a compute pass right
    after the room depth pass. One thread per native pixel (cell) of the area the boxes cover; a box is visible when
@@ -38,7 +38,7 @@
    cell's SI x SI drawn pixels: looser than gpu_d3d11.c's per-pixel query, errs to visible. Compute resource sets as
    SDL_GPU wants them: read-only set 0 (sampled texture, then storage buffers; DXIL t / s space0), read-write set 1
    (u space1), uniforms set 2 (b0 space2). ou: x0, y0 (first cell), w, h; ou2: SI, boxes, hp (float, half pixel
-   in vertex units), F. Box b: bd[b] = first vertex, count, x0 | y0 << 16, x1 | y1 << 16 (rect, inclusive);
+   in vertex units), F | first column of the picture dz << 8. Box b: bd[b] = first vertex, count, x0 | y0 << 16, x1 | y1 << 16 (rect, inclusive);
    bv = vertex x, y (scale-s units), z. res[b] = 1 when visible (cleared to 0 by gpu_sdl.c). */
 [[vk::combinedImageSampler]] [[vk::binding(0, 0)]] Texture2D<float> dz : register(t0, space0);
 [[vk::combinedImageSampler]] [[vk::binding(0, 0)]] SamplerState dzs : register(s0, space0);
@@ -49,9 +49,9 @@
 float edge(float2 a, float2 b, float2 p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
 [numthreads(8, 8, 1)]
 void cs_occ(uint3 id : SV_DispatchThreadID) {
-  if (id.x >= ou.z || id.y >= ou.w) return;
+  if (id.x >= ou.z || id.y >= ou.w || ou.x + id.x < (ou2.w >> 8)) return;
   const uint cx = ou.x + id.x, cy = ou.y + id.y, si = ou2.x;
-  const float f = float(ou2.w), hp = asfloat(ou2.z);
+  const uint px = ou2.w >> 8; const float f = float(ou2.w & 255u), hp = asfloat(ou2.z);
   const float2 p = (float2(cx, cy) + 0.5) * float(si);   /* cell centre, drawn pixels */
   float dmin = 2.0;   /* farthest stored depth of the cell, read when first needed */
   for (uint b = 0; b < ou2.y; b++) {
@@ -68,7 +68,7 @@ void cs_occ(uint3 id : SV_DispatchThreadID) {
       const float z = w0 * v0.z + w1 * v1.z + w2 * v2.z;
       if (dmin > 1.5) {
         uint tw, th; dz.GetDimensions(tw, th);
-        const uint x0 = cx * si, y0 = cy * si;
+        const uint x0 = (cx - px) * si, y0 = cy * si;
         dmin = 1.0;
         for (uint j = 0; j < si; j++)
           for (uint i = 0; i < si; i++)
@@ -170,7 +170,7 @@ struct P { float4 p : SV_Position; [[vk::location(0)]] NP float3 c : COLOR0; [[v
            [[vk::location(2)]] nointerpolation uint4 a : ATTR0; [[vk::location(3)]] NP float zn : DEPTH1;
            [[vk::location(4)]] nointerpolation uint2 r : ATTR1; };
 /* +0.5: the pixel centre of hi-res pixel X lands on software coordinate X (same coverage and attributes) */
-P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt.x - 1, 1 - (i.p.y + hp) * rt.y, i.z, 1);
+P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x - asfloat(cf3.w) + hp) * rt.x - 1, 1 - (i.p.y + hp) * rt.y, i.z, 1);
   float w = i.pw > 0 ? i.pw : 1.0;
   o.c = i.c; o.tw = float3(i.t * w, w); o.a = i.a; o.zn = i.zn; o.r = i.r; return o; }
 
@@ -180,7 +180,7 @@ P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt
 [[vk::binding(1, 1)]] cbuffer M : register(b1, space1) { float4 mx; float4 my; float4 mw; uint4 mf; float4 me; };
 struct MI { [[vk::location(0)]] float3 p : TEXCOORD0; [[vk::location(1)]] float4 c : TEXCOORD1; };
 P vs_mesh(MI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
-  float w = dot(mw, v), x = dot(mx, v) + hp * w, y = dot(my, v) + hp * w;
+  float w = dot(mw, v), x = dot(mx, v) + (hp - asfloat(cf3.w)) * w, y = dot(my, v) + hp * w;
   o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);
   o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }
 #ifdef NR
@@ -191,7 +191,7 @@ P vs_mesh(MI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
 struct RI { [[vk::location(0)]] float3 p : TEXCOORD0; [[vk::location(1)]] float3 c : TEXCOORD1; [[vk::location(2)]] float2 t : TEXCOORD2;
             [[vk::location(3)]] uint4 a : TEXCOORD3; [[vk::location(4)]] float4 pl : TEXCOORD4; };
 P vs_room(RI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
-  float w = dot(mw, v), x = dot(mx, v) + hp * w, y = dot(my, v) + hp * w;
+  float w = dot(mw, v), x = dot(mx, v) + (hp - asfloat(cf3.w)) * w, y = dot(my, v) + hp * w;
   o.p = float4(x * rt.x - w, w - y * rt.y, mf.z == 0u ? 64.0 : 64.0 * w / max(w + asfloat(mf.z), 1.0), w);
   if (any(i.pl != 0) && dot(i.pl, me) >= 0) o.p = float4(0, 0, -1, 1);
   if (mf.w != 0u) { bool solid = (i.a.z >> 16) != 0u ? mb[i.a.z >> 16].w != 0u : ((i.a.z | mf.x) & 4u) == 0u;
@@ -396,7 +396,7 @@ O shade(P i) {
   float2 ax = lx >= ly ? gx : gy;
   uint an = cf2.x > 1u ? min(cf2.x, uint(max(ceil(sqrt(max(lx, ly)) - 0.05), 1.0))) : 1u;
   float3 tav = float3(0, 0, 0); bool av = false;
-  int2 np = int2(uint2(i.p.xy) / cfg.x);
+  int2 np = int2(uint2(i.p.xy) / cfg.x) + int2(int(cf2.y >> 1), 0);
   uint kind = (fl >> 12) & 3u;
   if (kind == 1u) { o.c = C15(i.a.x); return o; }
   if (kind == 2u) { o.c = C15((i.a.y & 0x10000000u) != 0u ? st.Load(int4(np, 8, 0)) : V(np.x, np.y)); return o; }
@@ -451,7 +451,7 @@ O shade(P i) {
         tav = acc / n; av = true;
         t = (t & 0x8000u) | uint(tav.r + 0.5) | (uint(tav.g + 0.5) << 5) | (uint(tav.b + 0.5) << 10);
       }
-      if (cf2.y != 0u) { t = (t & 0x8000u) | 31u; tav = float3(31, 0, 0); av = true; }
+      if ((cf2.y & 1u) != 0u) { t = (t & 0x8000u) | 31u; tav = float3(31, 0, 0); av = true; }
     }
     semi = semi && (t & 0x8000u) != 0;
     if ((fl & 8u) != 0) px = t;

@@ -78,9 +78,9 @@ static void show_scale(int v, char *out, int n) {
 }
 #endif
 #ifdef __ANDROID__
-static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.render_fixes; opt.objsort = opt.render_fixes && opt.objsort_row; }   /* Renderer Fixes, Fix model sort glitches */
+static void ap_renderfix(void) { opt.dupfix = opt.render_fixes; opt_depthfix(); opt.objsort = opt.render_fixes && opt.objsort_row; }   /* Renderer Fixes, Fix model sort glitches */
 #else
-static void ap_renderfix(void) { opt.depthfix = opt.dupfix = opt.objsort = opt.render_fixes; }   /* Renderer Fixes */
+static void ap_renderfix(void) { opt.dupfix = opt.objsort = opt.render_fixes; opt_depthfix(); }   /* Renderer Fixes */
 #endif
 static void ap_minorfix(void) { opt.npc_turn = opt.chair_cushion = opt.banister_cap = opt.bath_ceiling = opt.drawer_top = opt.flower_fix = opt.portrait = opt.garage_opener = opt.toy_land = opt.minor_fixes; }              /* Minor Fixes */
 static void show_res(int v, char *out, int n) {
@@ -138,8 +138,8 @@ static MenuItem menu_items[] = {
       "Sharper 3D and 2D. 4x is about 1080p, 6x 1440p, 9x 4K (2160 lines). Cheap on the GPU renderer; CPU renderer: above 4x needs a strong CPU.", T_VIDEO },
 #ifndef GAME_STUDIO   /* native: Reptar's models */
     { "Renderer", MI_CHOICE, &opt.renderer_row, v_rcam, 3, rend_names, NULL, NULL, "video", "renderer", ap_renderer,
-      "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and "
-      "characters itself; much faster, needs Renderer Fixes. "
+      "GPU (native): the graphics card draws whole rooms, objects and characters itself; the fastest. "
+      "GPU (legacy): it draws the game's polygons one by one. "
 #ifndef __ANDROID__
       "Also F4. "
 #endif

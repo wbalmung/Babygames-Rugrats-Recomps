@@ -110,7 +110,6 @@ static int nloose;
 static SDL_GPUBuffer *gib, *lvb, *matb;                /* those two; the table of the texture blocks (mat_val) */
 static SDL_GPUTransferBuffer *gup, *lup, *mup;
 static SDL_GPUShader *vs_n;                            /* vs_room */
-static SDL_GPUTexture *ztex;                           /* the native pieces' own depth, exact */
 static int z_tried, zr_new;
 static int zr_used, zr_need, zr_item;                  /* zr_used: halves (bits 0, 1) with depth in them; zr_need: to be cleared before use */
 void hw_native_new(void) { zr_new = 1; }
@@ -160,7 +159,13 @@ int hw_room_on(void) {
         SDL_GPUTextureCreateInfo t = { 0 };
         t.type = SDL_GPU_TEXTURETYPE_2D; t.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT; t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         t.width = (Uint32)W; t.height = (Uint32)H; t.layer_count_or_depth = 1; t.num_levels = 1; t.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        if (nat_buf(&matb, &mup, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, sizeof mat_val)) ztex = SDL_CreateGPUTexture(dev, &t);
+        if (nat_buf(&matb, &mup, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, sizeof mat_val)) {
+            const int at = pic_at;
+            int all = 1;
+            for (int k = 0; k < NP; k++) { pic_use(k); all &= (ztex = SDL_CreateGPUTexture(dev, &t)) != NULL; }
+            for (int k = 0; k < NP && !all; k++) { pic_use(k); if (ztex) SDL_ReleaseGPUTexture(dev, ztex); ztex = NULL; }
+            pic_use(at);
+        }
         zr_used = 0; zr_need = 3; matb_new = 1;
         rt_logf(ztex ? "hwgpu: native rooms on\n" : "sdlgpu: no memory for native rooms (%s)\n", SDL_GetError());
     }
@@ -190,6 +195,10 @@ static void nat_upload(SDL_GPUCopyPass *cp, int any) {
 /* ---- drawing ---- */
 #define NATIVE(i) (runs[i].mesh >= 0 && insts[runs[i].mesh].room)
 #define TWO(i) (insts[runs[i].mesh].room - 1)
+static int f_ozon;                                      /* this batch stores object depth (hw_flush) */
+static int deco_native(void) { static int on = -1; if (on < 0) { const char *e = getenv("RUGRATS_NATIVEDECO"); on = e ? atoi(e) != 0 : 1; } return on; }
+/* a seasonal decoration that is drawn among the native pieces (gpu_sdl.c flush_pic: dn) */
+#define DECO_IN(i) (runs[i].mesh >= 0 && !insts[runs[i].mesh].room && !f_ozon && deco_native())
 static int na_halves;                                  /* where this batch's native pieces are */
 static uint8_t na_clr[RUN_MAX], na_done[RUN_MAX];      /* halves to clear before run i; drawn already by its row */
 static int na_row[RUN_MAX];                            /* a row starts here: its end (row_end) */
@@ -276,10 +285,11 @@ static int bind_pipe(SDL_GPUGraphicsPipeline *p, SDL_GPUBuffer *vb) {
 }
 static void pass_end(void) { if (f_rp) SDL_EndGPURenderPass(f_rp); f_rp = NULL; f_on = -1; }
 static int f_zclear;                                   /* the next pass 2 starts with depth 0 everywhere */
-static void nat_scissor(int i) { SDL_SetGPUScissor(f_rp, &rs[i].sc); }
+static void nat_scissor(int i) { const SDL_Rect r = pic_sc(&rs[i].sc); SDL_SetGPUScissor(f_rp, &r); }
 static void nat_clear(int halves) {                    /* depth 0 = nothing there */
+    halves &= PM;
     if (!halves || !bind_pipe(pipe(SH_NODEP, BL_NONE, DS_WRITE, 0), vbuf)) return;
-    const SDL_Rect r = { halves & 1 ? 0 : 512 * SI, 0, (halves == 3 ? 1024 : 512) * SI, H };
+    const SDL_Rect r = { NP > 1 || halves & 1 ? 0 : 512 * SI, 0, (halves == 3 ? 1024 : 512) * SI, H };
     SDL_SetGPUScissor(f_rp, &r);
     want_pass(0, 0);
     SDL_DrawGPUPrimitives(f_rp, 6, 1, (Uint32)f_quad, 0);
@@ -332,7 +342,8 @@ static void nat_part(int i, int z, int bl, int ds, int bias, float pull, int par
 /* the pass for run i. Nobody needs the depth in the target before it: it starts cleared, which costs nothing (loading it does) */
 static void pass_open(int z);
 static void nat_open(int i) {
-    if (f_on != 2 && na_clr[i] && na_clr[i] == na_halves) { f_zclear = 1; na_clr[i] = 0; zr_need |= 3 & ~na_halves; zr_used &= na_halves; }
+    if (f_on != 2 && NP > 1 && na_clr[i] & PM) { f_zclear = 1; na_clr[i] &= (uint8_t)~PM; }
+    else if (f_on != 2 && NP == 1 && na_clr[i] && na_clr[i] == na_halves) { f_zclear = 1; na_clr[i] = 0; zr_need |= 3 & ~na_halves; zr_used &= na_halves; }
     pass_open(2);
 }
 static int nat_body[32], nat_lowr[32], nat_nbody, nat_nlow;   /* posed parents (HWR_BODY, HWR_LOW) */

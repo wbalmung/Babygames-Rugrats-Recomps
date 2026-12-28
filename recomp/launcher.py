@@ -270,9 +270,9 @@ SETTINGS = [
      "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync."),
     ("Video", "Internal resolution", "video", "internal", 2, list(range(1, 10)), _res,
      "Sharper 3D and 2D. 4x is about 1080p, 6x 1440p, 9x 4K. Cheap on the GPU renderer; CPU renderer: above 4x needs a strong CPU."),
-    ("Video", "Renderer", "video", "renderer", 1, [0, 1, 2], ["CPU", "GPU (legacy)", "GPU (native)"],
-     "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and "
-     "characters itself; much faster, needs Renderer Fixes. In game: F4. CPU: old path."),
+    ("Video", "Renderer", "video", "renderer", 2, [0, 1, 2], ["CPU", "GPU (legacy)", "GPU (native)"],
+     "GPU (native): the graphics card draws whole rooms, objects and characters itself; the fastest. "
+     "GPU (legacy): it draws the game's polygons one by one. In game: F4. CPU: old path."),
     ("Video", "FPS counter", "video", "fps_counter", 0, BOOL, OFF_ON, "Shows the frames per second, top-right. In game: F3."),
     ("Video", "Filter", "video", "smooth", 0, BOOL, ["Sharp", "Smooth"],
      "Sharp keeps the original pixels. Smooth blurs them when scaled up."),
@@ -428,7 +428,7 @@ class DiscInfo:
 
 def two_renderers(rows, gpu):
     """the Renderer row where there is no native one: Studio Tour"""
-    return [(*r[:5], BOOL, ["CPU", gpu], "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the "
+    return [(*r[:4], 1, BOOL, ["CPU", gpu], "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the "
              "processor (old path).") if (r[2], r[3]) == ("video", "renderer") else r for r in rows]
 
 

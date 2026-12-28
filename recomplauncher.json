@@ -391,7 +391,7 @@
     {
       "id": "video_renderer",
       "label": "Renderer",
-      "help": "GPU (legacy): the graphics card draws the game's polygons. GPU (native): experimental, it draws whole rooms, objects and characters itself; much faster, needs Renderer Fixes. In game: F4. CPU: old path.",
+      "help": "GPU (native): the graphics card draws whole rooms, objects and characters itself; the fastest. GPU (legacy): it draws the game's polygons one by one. In game: F4. CPU: old path.",
       "group": "Video",
       "choices": [
         {
@@ -414,7 +414,7 @@
         }
       ],
       "defaults": {
-        "video/renderer": "1"
+        "video/renderer": "2"
       },
       "advanced": true
     },
