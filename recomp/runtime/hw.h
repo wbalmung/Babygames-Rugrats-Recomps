@@ -73,7 +73,7 @@ int gpu_loose_poly(uint32_t pkt, const double (*p)[3], float nearer);
 /* the native draw list (drawlist.h): 0 = not in use, link the packet as the game does */
 int dl_on(void);
 uint32_t dl_token(void);
-int dl_put(int key, uint32_t word, uint32_t token);
+int dl_put(int key, uint32_t word, uint32_t token, int n);
 int dl_link(int key, uint32_t first, uint32_t last);
 int dl_top(int end);
 void dl_clear(void);

@@ -975,11 +975,12 @@ static int text_shift(uint32_t obj) {
     return over > 0 ? dx - over : dx;
 }
 void f_8002e67c(void);
+int gpu_text(void);   /* shapelib.h: 1 = drawn by the native renderer */
 int rt_hook_8002e67c(void) {
     static int inside;
     const uint32_t obj = cpu.r[4];
     const int dx = glyph_on && !inside ? text_shift(obj) : 0;
-    if (!dx) return 0;
+    if (!dx) return gpu_text();
     const uint16_t x = mem_r16(obj + 8);
     mem_w16(obj + 8, (uint16_t)(x + dx));
     inside = 1;

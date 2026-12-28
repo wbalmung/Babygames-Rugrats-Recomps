@@ -1031,7 +1031,7 @@ int seasonal_mesh_draw(void) {    /* 1 = done; the GTE holds the transform, a1 =
     key = (key > 15999 ? 15999 : key) >> 3;
     if (dl_on() && cpu.r[5] == 0x800CE238u) {
         const uint32_t tk = dl_token();
-        if (dl_put(key, gpu_mesh_put(k, m, (const float (*)[3][2])cover, n, tk), tk)) return 1;
+        if (dl_put(key, gpu_mesh_put(k, m, (const float (*)[3][2])cover, n, tk), tk, 1)) return 1;
     }
     const uint32_t par = cpu.r[6], ot = cpu.r[5] + (uint32_t)key * 8u, used = cpu.r[7] + (uint32_t)(key >> 5) * 4u;
     uint32_t p = mem_r32(par);

@@ -38,9 +38,13 @@ static int dl_add(int key, DlItem it) {
 }
 /* a piece that never was a packet: the address the slots check (room_q, mesh_q) is a number of its own */
 uint32_t dl_token(void) { return ++dl_serial << 2 & 0x7FFFFCu; }
-int dl_put(int key, uint32_t word, uint32_t token) {
-    const DlItem it = { token & 0x7FFFFCu, word, 0, 0, 0, 1, 0 };
+int dl_put(int key, uint32_t word, uint32_t token, int n) {   /* n = the words its packet would have: the time it takes to send */
+    const DlItem it = { token & 0x7FFFFCu, word, 0, 0, 0, (uint8_t)n, 0 };
     return key >= 0 && key < DL_KEYS && dl_add(key, it);
+}
+static void dl_mode(int key, uint32_t e1) {   /* a drawing mode by itself */
+    const DlItem it = { 0, DL_MODE, e1, 0, 0, 1, 1 };
+    dl_add(key, it);
 }
 /* a packet: the native piece it names, else its words as they are when it is drawn */
 static DlItem dl_packet(uint32_t p) {
@@ -121,7 +125,8 @@ static unsigned dl_flatten(DlItem *out, unsigned mask, unsigned *n, unsigned max
     return cyc;
 }
 void dl_clear(void) { memset(dl_head, 0, sizeof dl_head); memset(dl_used, 0, sizeof dl_used); dl_n = dl_top_n = 0; }
-void dl_reset(void) { dl_clear(); memset(dl_batch, 0, sizeof dl_batch); }   /* a state was loaded */
+static void text_drop(void);
+void dl_reset(void) { dl_clear(); text_drop(); memset(dl_batch, 0, sizeof dl_batch); }   /* a state was loaded */
 /* what is linked between dl_top(0) and dl_top(1) is drawn after the rest of its layer (hooks.c vm_top_draw) */
 int dl_top(int end) {
     static int head[DL_KEYS]; static uint32_t used[DL_KEYS / 32]; static int base;
@@ -140,13 +145,8 @@ int dl_top(int end) {
     memcpy(dl_pool, keep, (size_t)base * sizeof *keep);
     return 1;
 }
-/* the game chains its table in front of `list`: 0 = nothing of ours in it, else the new list */
-uint32_t dl_merge(uint32_t list) {
-    if (!dl_n && !dl_top_n) return 0;
-    unsigned n = 0;
-    cpu.cycles += dl_flatten(dl_out, DL_OUT - 1, &n, DL_OUT / 4);
-    for (int i = 0; i < dl_top_n; i++) dl_emit(dl_out, DL_OUT - 1, &n, DL_OUT / 4, &dl_topv[i]);
-    dl_top_n = 0;
+/* the last n pieces of dl_out as one packet in front of `list` */
+static uint32_t dl_node(uint32_t list, unsigned n) {
     const unsigned b = dl_bwr++ % DL_BATCH;
     uint32_t p = mem_r32(0x800DE3B0u);   /* the game's packet memory, as 800220a8 takes it */
     if ((int32_t)mem_r32(0x800DE3B8u) < (int32_t)(p + 8)) p = mem_r32(0x800DE3B4u);
@@ -155,6 +155,16 @@ uint32_t dl_merge(uint32_t list) {
     mem_w32(p + 4, DL_WORD | b);
     dl_batch[b].addr = (p + 4) & 0x7FFFFCu; dl_batch[b].at = dl_wr; dl_batch[b].n = (int)n;
     dl_wr += n;
+    return p;
+}
+/* the game chains its table in front of `list`: 0 = nothing of ours in it, else the new list */
+uint32_t dl_merge(uint32_t list) {
+    if (!dl_n && !dl_top_n) return 0;
+    unsigned n = 0;
+    cpu.cycles += dl_flatten(dl_out, DL_OUT - 1, &n, DL_OUT / 4);
+    for (int i = 0; i < dl_top_n; i++) dl_emit(dl_out, DL_OUT - 1, &n, DL_OUT / 4, &dl_topv[i]);
+    dl_top_n = 0;
+    const uint32_t p = dl_node(list, n);
     if (dl_lg) {
         static unsigned c;
         if (++c % 600 == 0) rt_logf("draw list: batch %u: %u pieces; so far %u native, %u packets of the game\n", c, n, dl_native, dl_game);

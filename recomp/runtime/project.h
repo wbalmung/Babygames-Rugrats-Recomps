@@ -88,7 +88,8 @@ void gte_project_list(void) {
 
 /* 8003414c: the shadow of a character: a0 camera, a1 the numbers of the bones it is made of, a2 the bones, a3 the height it lies at. A
    box around them on the ground, turned as the body is, is drawn as one textured face */
-void f_8009f278(void); void f_8001eb4c(void); void f_80021f78(void);
+void f_8009f278(void); void f_8001eb4c(void); void f_80021f78(void); void gte_cam(double r[9], double t[3]);
+int gpu_shadow(int key, const double p[4][3], uint32_t col, const uint32_t uv[4]);   /* shapelib.h */
 void gte_project_shadow(void) {
     uint32_t *r = cpu.r;
     const uint32_t cam = r[4], who = r[5], bones = r[6], high = r[7], sp = r[29], ra = r[31], gp = r[28], fp = sp - 0xA0;
@@ -131,8 +132,19 @@ void gte_project_shadow(void) {
         }
         cpu.cycles += 16;
         mem_w32(0x1F8000A0u, z);
+        const uint32_t tex = mem_r32(0x800C4484u) ? mem_r32(0x800C4484u) + 0xC3C : 0x800B9BA4u;
+        const uint32_t uv[4] = { mem_r32(tex), mem_r32(tex + 4) | 0x400000u, mem_r16(tex + 8), mem_r16(tex + 10) };
+        double R[9], t[3], P[4][3];
+        gte_cam(R, t);
+        for (uint32_t k = 0; k < 4; k++) for (uint32_t j = 0; j < 3; j++)
+            P[k][j] = (R[3 * j] * (int16_t)mem_r16(at + 8 * k) + R[3 * j + 1] * (int16_t)mem_r16(at + 8 * k + 2) + R[3 * j + 2] * (int16_t)mem_r16(at + 8 * k + 4)) / 4096 + t[j];
+        if (gpu_shadow((int)(z >> 3) + 1, P, mem_r8(gp + 0x1E0) | (uint32_t)mem_r8(gp + 0x1E1) << 8 | (uint32_t)mem_r8(gp + 0x1E2) << 16, uv)) {
+            cpu.cycles += 4;
+            r[29] = sp; r[31] = ra;
+            return;
+        }
         if (mem_r32(ring + 8) < mem_r32(ring) + 0x28) mem_w32(ring, mem_r32(ring + 4));
-        const uint32_t p = mem_r32(ring), tex = mem_r32(0x800C4484u) ? mem_r32(0x800C4484u) + 0xC3C : 0x800B9BA4u;
+        const uint32_t p = mem_r32(ring);
         mem_w8(p + 3, 9); mem_w8(p + 7, 0x2E);
         for (uint32_t i = 0; i < 3; i++) mem_w8(p + 4 + i, mem_r8(gp + 0x1E0 + i));
         for (uint32_t i = 0; i < 4; i++) { mem_w16(p + 8 + 8 * i, mem_r16(xy + 4 * i)); mem_w16(p + 10 + 8 * i, mem_r16(xy + 4 * i + 2)); }

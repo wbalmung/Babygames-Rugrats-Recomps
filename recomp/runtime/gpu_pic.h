@@ -14,6 +14,34 @@ int gpu_pic_on(void) {
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVE2D"); on = e ? atoi(e) != 0 : 1; pic_lg = getenv("RUGRATS_NATIVE2DLOG") != NULL; }
     return on && opt.native_rooms && hw_s && hw_room_on();
 }
+/* a shape made a piece: the slot's word. 0 = a corner is a point of the world */
+static uint32_t pic_make(const Shape *s, uint32_t addr) {
+    Pic q = { 0 };
+    int known = 0, i = 0;
+    q.addr = addr; q.semi = s->semi; q.tex = s->tex; q.raw = s->raw; q.gour = s->gour; q.n = s->nv;
+    q.kind = s->nv == 1 ? PIC_RECT : s->nv == 2 ? PIC_LINE : PIC_POLY;
+    const uint32_t op = (s->nv == 1 ? 0x68u : s->nv == 2 ? 0x40u : s->nv == 3 ? 0x20u : 0x28u) | (uint32_t)(s->gour << 4 | s->tex << 2 | s->semi << 1 | s->raw);
+    for (int k = 0; k < s->nv; k++) {   /* f: hud_like and sq_veil tell a piece by its words */
+        if (i < 9 && (!k || s->gour)) q.f[i++] = s->col[k] | (k ? 0 : op << 24);
+        if (i < 9) q.f[i++] = s->xy[k];
+        if (i < 9 && s->tex) q.f[i++] = s->uv[k];
+        for (int j = 0; j < 3; j++) q.c[k][j] = s->raw && !s->gour ? 128 : s->col[k] >> (8 * j) & 255;
+        if (q.kind == PIC_POLY) {
+            int fx, fy;
+            if (subpx_tag_get(s->at[k], s->xy[k], &fx, &fy) >= 0) return 0;
+            known += subpx_find(s->xy[k]) >= 0;
+        }
+        q.x[k] = sext11(s->xy[k]); q.y[k] = sext11(s->xy[k] >> 16);
+        q.u[k] = s->uv[k] & 255; q.v[k] = s->uv[k] >> 8 & 255;
+    }
+    if (q.kind == PIC_RECT) q.w = q.h = 1;
+    if (s->tex) { q.cx = (int)(s->uv[0] >> 16 & 63) * 16; q.cy = (int)(s->uv[0] >> 22 & 511); q.tp = (int)(s->uv[1] >> 16); }
+    q.flat = q.n == 4 && q.x[0] == q.x[2] && q.x[1] == q.x[3] && q.y[0] == q.y[1] && q.y[2] == q.y[3];
+    if (known && !(q.flat && q.tex)) return 0;   /* an untagged copy of a projected point: a piece of the world */
+    pic_q[pic_wr % PIC_SLOTS] = q;
+    pic_made++;
+    return PIC_WORD | pic_wr++ % PIC_SLOTS;
+}
 /* a linked packet made a native piece in place. A drawing mode word (E1) before it stays. Polygons only when none of their corners is
    a point the GTE projected. 0 = left alone */
 int gpu_pic_put(uint32_t pkt) {
@@ -43,30 +71,12 @@ int gpu_pic_put(uint32_t pkt) {
         q.w = sz == 0 ? (int)(f[n - 1] & 0x3FF) : sz == 1 ? 1 : 8 * (sz - 1); q.h = sz == 0 ? (int)(f[n - 1] >> 16 & 0x1FF) : q.w;
         for (int j = 0; j < 3; j++) q.c[0][j] = q.raw ? 128 : c >> (8 * j) & 255;
     } else {
-        q.kind = op < 0x40 ? PIC_POLY : PIC_LINE;
-        if (q.kind == PIC_LINE && op & 8) return 0;   /* chains of lines: not used by the game */
-        q.n = q.kind == PIC_LINE ? 2 : op & 8 ? 4 : 3; q.tex = q.kind == PIC_POLY && op & 4; q.gour = (op & 16) != 0; q.raw = q.tex && op & 1;
-        if (n != 1u + (uint32_t)q.n * (1u + q.tex) + (q.gour ? (uint32_t)q.n - 1 : 0)) return 0;
-        uint32_t i = 0, col = c, known = 0;
-        for (int k = 0; k < q.n; k++) {
-            if (!k) i = 1;
-            else if (q.gour) col = f[i++];
-            for (int j = 0; j < 3; j++) q.c[k][j] = q.raw && !q.gour ? 128 : col >> (8 * j) & 255;
-            if (q.kind == PIC_POLY) {
-                int fx, fy;
-                if (subpx_tag_get(a + 4 * i, f[i], &fx, &fy) >= 0) return 0;
-                known += subpx_find(f[i]) >= 0;
-            }
-            q.x[k] = sext11(f[i]); q.y[k] = sext11(f[i] >> 16); i++;
-            if (q.tex) {
-                q.u[k] = f[i] & 255; q.v[k] = f[i] >> 8 & 255;
-                if (k == 0) { q.cx = (int)(f[i] >> 16 & 63) * 16; q.cy = (int)(f[i] >> 22 & 511); }
-                if (k == 1) q.tp = (int)(f[i] >> 16);
-                i++;
-            }
-        }
-        q.flat = q.n == 4 && q.x[0] == q.x[2] && q.x[1] == q.x[3] && q.y[0] == q.y[1] && q.y[2] == q.y[3];
-        if (known && !(q.flat && q.tex)) return 0;   /* an untagged copy of a projected point: a piece of the world */
+        Shape s;
+        const uint32_t w = shape_packet(&s, a, n) ? pic_make(&s, a & 0x7FFFFC) : 0;
+        if (!w) return 0;
+        mem_w32(a, w);
+        for (uint32_t i = 1; i < n; i++) mem_w32(a + 4 * i, 0);
+        return 1;
     }
     pic_q[pic_wr % PIC_SLOTS] = q;
     mem_w32(a, PIC_WORD | pic_wr++ % PIC_SLOTS);

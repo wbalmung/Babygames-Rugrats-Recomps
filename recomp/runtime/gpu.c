@@ -1952,52 +1952,7 @@ uint32_t gpu_glass_put(int id, const float m[12], int twosided, uint32_t addr, c
 #define LOOSE_SLOTS 8192
 static struct { uint32_t addr, tp; int cx, cy, n; uint8_t tex, semi; float m[12], nearer; HwRoomVert v[6]; } loose_q[LOOSE_SLOTS];
 static unsigned loose_wr;
-int gpu_loose_poly(uint32_t pkt, const double (*p)[3], float nearer) {
-    const uint32_t op = mem_r32(pkt + 4) >> 24;
-    if (op < 0x20 || op > 0x3f || !hw_s) return 0;
-    const int nv = op & 8 ? 4 : 3, tex = (op & 4) != 0, gour = (op & 16) != 0, raw = tex && op & 1;
-    if ((int)(mem_r32(pkt) >> 24) != nv * (1 + tex) + 1 + (gour ? nv - 1 : 0)) return 0;
-    HwRoomVert c[4] = { 0 };
-    uint32_t a = pkt + 4, col = mem_r32(a), uv[4] = { 0 };
-    for (int k = 0; k < nv; k++) {
-        if (gour && k) col = mem_r32(a);
-        if (gour || !k) a += 4;
-        double P[3];
-        if (p) memcpy(P, p[k], sizeof P);
-        else {
-            int fx, fy;
-            if (subpx_tag_get(a, mem_r32(a), &fx, &fy) < 0 || !tp_out.ok || tag_mid) return 0;
-            for (int j = 0; j < 3; j++) P[j] = tp_out.p[j];
-        }
-        a += 4;
-        if (nearer < 0 && P[2] < 65) return 0;   /* in front of the near plane, which the console has not */
-        c[k].x = (float)P[0]; c[k].y = (float)P[1]; c[k].z = (float)P[2];
-        c[k].r = raw ? 128 : (float)(col & 255); c[k].g = raw ? 128 : (float)(col >> 8 & 255); c[k].b = raw ? 128 : (float)(col >> 16 & 255);
-        if (tex) { uv[k] = mem_r32(a); a += 4; c[k].u = (float)(uv[k] & 255); c[k].v = (float)(uv[k] >> 8 & 255); }
-    }
-    const unsigned k = loose_wr++ % LOOSE_SLOTS;
-    const uint32_t tp = uv[1] >> 16, dp = (tp >> 7 & 3) > 2 ? 2 : tp >> 7 & 3;
-    uint32_t lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
-    for (int j = 0; j < nv; j++) for (int i = 0; i < 2; i++) { const uint32_t t = uv[j] >> (8 * i) & 255; if (t < lo[i]) lo[i] = t; if (t > hi[i]) hi[i] = t; }
-    loose_q[k].addr = (pkt + 4) & 0x7FFFFC; loose_q[k].tp = tp; loose_q[k].tex = (uint8_t)tex; loose_q[k].semi = (op & 2) != 0; loose_q[k].nearer = nearer;
-    loose_q[k].cx = (int)(uv[0] >> 16 & 63) * 16; loose_q[k].cy = (int)(uv[0] >> 22 & 511); loose_q[k].n = nv == 4 ? 6 : 3;
-    for (int j = 0; j < nv; j++) {
-        c[j].a[0] = tex ? (uint32_t)loose_q[k].cx | (uint32_t)loose_q[k].cy << 16 : 0;
-        c[j].a[1] = tex ? (tp & 31) : 0;
-        c[j].a[2] = (tex ? dp | HWF_TEX : 0) | (op & 2 ? HWF_SEMI : 0);
-        c[j].a[3] = tex ? lo[0] | lo[1] << 8 | hi[0] << 16 | hi[1] << 24 : 0;
-    }
-    static const uint8_t ord[6] = { 0, 1, 2, 1, 3, 2 };
-    for (int j = 0; j < loose_q[k].n; j++) loose_q[k].v[j] = c[ord[j]];
-    double ox, oy, h, w;
-    gte_proj_params(&ox, &oy, &h, &w);
-    const float m[12] = { (float)(h * w), 0, (float)ox, 0, 0, (float)h, (float)oy, 0, 0, 0, 1, 0 };
-    memcpy(loose_q[k].m, m, sizeof m);
-    const uint32_t end = pkt + 4 * (mem_r32(pkt) >> 24);
-    mem_w32(pkt + 4, LOOSE_WORD | k);
-    for (a = pkt + 8; a <= end; a += 4) mem_w32(a, 0);
-    return 1;
-}
+#include "shape.h"
 /* The first native piece since the last buffer swap starts a new picture. Without rooms (title screen, menus) so does the first one of
    each list sent: those are layers, painted one over the other (backdrop + logo, then the children tumbling past). */
 static uint32_t room_flip; static int native_list, room_seen;
@@ -3865,6 +3820,7 @@ static void exec_poly(uint32_t *f) {
 
 #include "gpu_pic.h"   /* native 2D: text, HUD, menus, fades */
 #include "drawlist.h"  /* the native draw list */
+#include "shapelib.h"
 
 static void exec_rect(uint32_t *f) {
     int op = f[0] >> 24;

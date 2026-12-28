@@ -4350,7 +4350,7 @@ static const uint16_t *rp_ix; static int rp_n, rp_sub, rp_e1;   /* room_packet: 
 static void room_packet_at(int key, int id, const float m[12], int two, const int rd[4]) {   /* linked in as the game links a face (80011534, 800104b4) */
     if (dl_on() && cpu.r[5] == 0x800CE238u) {
         const uint32_t tk = dl_token();
-        if (dl_put(key, rp_n + rp_sub ? gpu_glass_put(id, m, two, tk, rd, rp_ix, rp_n, rp_sub, rp_e1) : gpu_room_put(id, m, two, tk, rd), tk)) return;
+        if (dl_put(key, rp_n + rp_sub ? gpu_glass_put(id, m, two, tk, rd, rp_ix, rp_n, rp_sub, rp_e1) : gpu_room_put(id, m, two, tk, rd), tk, 1)) return;
     }
     const uint32_t par = cpu.r[6], ot = cpu.r[5] + (uint32_t)key * 8u, used = cpu.r[7] + ((uint32_t)key >> 5) * 4u;
     uint32_t k = mem_r32(par);
@@ -4970,6 +4970,8 @@ int rt_hook_8001cf2c(void) {
     static int in;
     if (in) return 0;
     const uint32_t list = cpu.r[4];
+    int gpu_fade(uint32_t list, uint32_t grey);
+    if (gpu_fade(list, cpu.r[5])) return 1;
     in = 1; f_8001cf2c(); in = 0;
     gpu_pic_put(0x80000000u | (mem_r32(list) & 0xFFFFFF));
     return 1;
