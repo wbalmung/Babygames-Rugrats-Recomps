@@ -4693,7 +4693,11 @@ static int nobj_blocks(uint32_t m, int nv, const double r[9], const double t[3],
    in nobj_drop: 1, 2 = left out. near: it was let through the near cull (near_pass): a face with a corner nearer than 48 or pinned
    at the GTE's screen limit is left out, all of them once the camera is inside (near_hide; the counts for that go on). big: it
    would fill much of the view (nobj_blocks): a triangle over the PS1's size limit is left out if it covers the middle of the view,
-   where the player stands, or has a corner nearer than 1000 with none pinned. Returns 1 when something is left out. */
+   where the player stands, or has a corner nearer than 1000 with none pinned. cut: a cutscene runs (shots framed on the PS1) and the
+   object reaches behind the camera: of a face with a corner back there and none pinned, every triangle over the size limit is left
+   out, as on the PS1 (Toy Palace intro, first shot: a blue slab over Tommy; the same rule as behind_un in gpu.c,
+   RUGRATS_BEHINDOBJ=1 = off). With a pinned one the rules of big stand (the blue box at the left edge of that shot).
+   Returns 1 when something is left out. */
 static uint8_t nobj_drop[NOBJ_FACES];
 static void near_count(int lens, int kept);
 static int nobj_middle(const double *A, const double *B, const double *C, double ox, double oy, double h, double w) {   /* the triangle covers the view centre or 60 lines below it */
@@ -4710,7 +4714,7 @@ static int nobj_middle(const double *A, const double *B, const double *C, double
     }
     return 0;
 }
-static int nobj_pick(uint32_t m, const double r[9], const double t[3], double ox, double oy, double h, double w, int near, int big) {
+static int nobj_pick(uint32_t m, const double r[9], const double t[3], double ox, double oy, double h, double w, int near, int big, int cut) {
     const uint32_t vt = mem_r32(m + 0x14);
     int any = 0, face = 0, nl = 0, nk = 0;
     for (uint32_t p = mem_r32(m + 0x1c);;) {
@@ -4721,7 +4725,7 @@ static int nobj_pick(uint32_t m, const double r[9], const double t[3], double ox
         for (int f = 0; f < cnt && face < NOBJ_FACES; f++, p += (uint32_t)sz, face++) {
             const uint32_t ix = mem_r32(p + 4);
             double P[4][3];
-            int sx[4], sy[4], pin[4], lens = 0, pins = 0, close = 0;
+            int sx[4], sy[4], pin[4], lens = 0, pins = 0, close = 0, behind = 0, limit = 0;
             for (int i = 0; i < nv; i++) {
                 const uint32_t v = vt + 8 * (ix >> (8 * i) & 255);
                 const double x = (int16_t)mem_r16(v), y = (int16_t)mem_r16(v + 2), z = (int16_t)mem_r16(v + 4);
@@ -4729,21 +4733,24 @@ static int nobj_pick(uint32_t m, const double r[9], const double t[3], double ox
                 const double q = P[i][2] * 2 > h ? h / P[i][2] : 131071 / 65536.0;   /* the GTE's division stops at 2 */
                 const double X = floor(P[i][0] * w * q + ox), Y = floor(P[i][1] * q + oy);
                 sx[i] = X < -1024 ? -1024 : X > 1023 ? 1023 : (int)X; sy[i] = Y < -1024 ? -1024 : Y > 1023 ? 1023 : (int)Y;
-                pin[i] = sx[i] <= -1024 || sx[i] >= 1023 || sy[i] <= -1024 || sy[i] >= 1023 || P[i][2] < 1;
-                pins |= pin[i]; lens |= pin[i] || P[i][2] < 48; close |= P[i][2] < 1000;
+                pin[i] = sx[i] <= -1024 || sx[i] >= 1023 || sy[i] <= -1024 || sy[i] >= 1023; limit |= pin[i];
+                pin[i] |= P[i][2] < 1;
+                pins |= pin[i]; lens |= pin[i] || P[i][2] < 48; close |= P[i][2] < 1000; behind |= P[i][2] < 1;
             }
+            const int gone = cut && behind && !limit;
             int d = 0;
             if (near) {
                 if (mem_r32(p) & 1 || (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]) > 0) { if (lens) nl++; else nk++; }
                 if (lens || near_hide) d = 3;
             }
-            for (int s = 0; big && s < nv - 2; s++) {
+            for (int s = 0; (big || gone) && s < nv - 2; s++) {
                 int x0 = sx[s], x1 = x0, y0 = sy[s], y1 = y0;
                 for (int j = s + 1; j < s + 3; j++) {
                     if (sx[j] < x0) x0 = sx[j]; if (sx[j] > x1) x1 = sx[j];
                     if (sy[j] < y0) y0 = sy[j]; if (sy[j] > y1) y1 = sy[j];
                 }
                 if (x1 - x0 <= 1023 && y1 - y0 <= 511) continue;
+                if (gone) { d |= 1 << s; continue; }
                 const int mid = nobj_middle(P[s], P[s + 1], P[s + 2], ox, oy, h, w);
                 if (pins ? (pin[s] | pin[s + 1] | pin[s + 2]) && mid : close || mid) d |= 1 << s;
             }
@@ -4884,8 +4891,11 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
        drawn whole, or not at all once all of it is past the line */
     if ((t[2] - nobj[k].r) * 3 * (int32_t)gte_read(61) / 4096 >= 16000) return 1;
     nobj[k].held = !ov_group && !ov_flat && t[2] - nobj[k].r < 2048 && nobj_blocks(m, nobj[k].nv, r, t, ox, oy, h, w, nobj[k].held);
-    const int pick = (near_pass || nobj[k].held) && nobj_pick(m, r, t, ox, oy, h, w, near_pass, nobj[k].held);
-    if (lg && pick && present_count % 100 == 0) rt_logf("f%u native objects: %08x at the lens%s%s, some faces left out\n", present_count, m, near_pass && near_hide ? ", hidden" : "", nobj[k].held ? ", would fill the view" : "");
+    static int behind_obj = -1;
+    if (behind_obj < 0) { const char *e = getenv("RUGRATS_BEHINDOBJ"); behind_obj = e ? atoi(e) != 0 : 0; }
+    const int cut = !behind_obj && !ov_group && !ov_flat && t[2] - nobj[k].r < 1 && hooks_cutscene_running();
+    const int pick = (near_pass || nobj[k].held || cut) && nobj_pick(m, r, t, ox, oy, h, w, near_pass, nobj[k].held, cut);
+    if (lg && pick && present_count % 100 == 0) rt_logf("f%u native objects: %08x at the lens%s%s, some faces left out\n", present_count, m, near_pass && near_hide ? ", hidden" : "", nobj[k].held ? ", would fill the view" : cut ? ", cutscene" : "");
     float mt[12];
     for (int j = 0; j < 4; j++) {
         const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];

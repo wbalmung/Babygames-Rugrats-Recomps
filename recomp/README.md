@@ -429,7 +429,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   option. Debug: `RUGRATS_NATIVEOBJ=0` = rooms only (a number over 1 = props from that distance only),
   `RUGRATS_NATIVEOBJLOG=1`, `RUGRATS_NATIVEGLASS=0` (see-through faces), `RUGRATS_NATIVELOOSE=0` (shadows, sprites, sky;
   `RUGRATS_NATIVELOOSELOG=1` = which ones are left), `RUGRATS_NATIVENEAR=0` (props beside the camera),
-  `RUGRATS_NATIVEPOSED=0` (posed parents, Stu's crate), `RUGRATS_NATIVEICON=0` (Mini-Golf heads), `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = nothing left out),
+  `RUGRATS_NATIVEPOSED=0` (posed parents, Stu's crate), `RUGRATS_NATIVEICON=0` (Mini-Golf heads), `RUGRATS_NATIVEBLOCK=<percent of the view>` (default 20, 0 = nothing left out), `RUGRATS_BEHINDOBJ=1` (also the legacy renderer: cutscene faces that reach behind the camera and are too big for the PS1 are drawn),
   `RUGRATS_NATIVESLOPE=0` (props sink into walls seen from a sharp angle), `RUGRATS_NATIVE2D=0` (text, HUD, menus, fades),
   `RUGRATS_ACTORGAP=<units>` (default 24, how far characters are pulled in front of what they touch),
   `RUGRATS_GLASSBOX=0` turns off the quick bounding-box check of held glass (not only for native rooms; same picture).
