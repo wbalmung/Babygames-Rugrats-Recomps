@@ -25,6 +25,12 @@ int gpu_shadow(int key, const double p[4][3], uint32_t col, const uint32_t uv[4]
     const uint32_t tk = dl_token(), w = loose_make(&s, p, 0.5f, tk);
     return w && dl_put(key < 0 ? 0 : key >= DL_KEYS ? DL_KEYS - 1 : key, w, tk, 9);
 }
+/* a piece of the world if its corners are known there, else of the picture. 0 = neither */
+static uint32_t sh_piece(const Shape *s, uint32_t tk) {
+    uint32_t w = s->nv >= 3 && sh_loose_on() ? loose_make(s, NULL, gte_dcls == DCLS_OBJ ? 0.0f : -1.0f, tk) : 0;
+    if (!w && gte_dcls == DCLS_NONE) w = pic_make(s, tk);   /* (the sky, the golf arrow: of the world, drawn in list order) */
+    return w;
+}
 static int sh_lib(int nv, int tex, int gour, int coloured) {
     if (!sh_on() || (gte_dcls != DCLS_NONE && gte_dcls != DCLS_OBJ) || dl_n + 2 > DL_POOL) return 0;
     const uint32_t *r = cpu.r, how = r[4], ix = r[5], pts = r[6], sp = r[29], tx = coloured ? tex ? mem_r32(sp + 0x14) : 0 : r[7];
@@ -56,9 +62,7 @@ static int sh_lib(int nv, int tex, int gour, int coloured) {
     }
     const int key = z >> 3;
     if (key >= DL_KEYS) return 0;
-    const uint32_t tk = dl_token();
-    uint32_t w = nv >= 3 && sh_loose_on() ? loose_make(&s, NULL, gte_dcls == DCLS_OBJ ? 0.0f : -1.0f, tk) : 0;
-    if (!w && gte_dcls == DCLS_NONE) w = pic_make(&s, tk);   /* (the sky, the golf arrow: of the world, drawn in list order) */
+    const uint32_t tk = dl_token(), w = sh_piece(&s, tk);
     static int lg = -1;
     if (lg < 0) lg = getenv("RUGRATS_NATIVESHAPELOG") != NULL;
     if (w) sh_made++; else sh_left++;
@@ -168,5 +172,88 @@ int rt_hook_8002ecd0(void) {
     }
     cpu.r[2] = count;
     mem_w32(TEXT_COUNT, 0); mem_w32(TEXT_CHAIN, 0); mem_w32(TEXT_CHAIN + 4, 0);
+    return 1;
+}
+/* one shape by itself at key, as the game links one (80021f78). 0 = not taken */
+static int sh_put(int key, const Shape *s) {
+    if (dl_n + 1 > DL_POOL || (gte_dcls != DCLS_NONE && gte_dcls != DCLS_OBJ)) return 0;
+    const uint32_t tk = dl_token(), w = sh_piece(s, tk);
+    return w && dl_put(key < 0 ? 0 : key >= DL_KEYS ? DL_KEYS - 1 : key, w, tk, shape_words(s));
+}
+/* a face of the water (gte_project_water): at = where its corners' places are, with their points in camera space */
+int gpu_water(int key, const uint32_t at[4], uint32_t col, const uint32_t uv[4], int semi) {
+    if (!sh_on() || !sh_loose_on()) return 0;
+    Shape s = { 0 };
+    s.nv = 4; s.tex = 1; s.semi = (uint8_t)semi;
+    for (int k = 0; k < 4; k++) { s.at[k] = at[k]; s.xy[k] = mem_r32(at[k]); s.col[k] = col; s.uv[k] = uv[k]; }
+    return sh_put(key, &s);
+}
+/* The wallpaper of the menus and the pause: two squares side by side over the whole picture, filled with a 128 x 128 piece of the
+   texture sheet over and over (a texture window), then the window off again. x, y: which piece; it is also which palette */
+static void sh_wall(int key, uint32_t page, uint32_t x, uint32_t y, uint32_t grey, int semi) {
+    const DlItem off = { 0, DL_WINDOW, 0xE1000000u | page, 0, 0, 2, 1 };
+    dl_add(key, off);
+    for (int i = 1; i >= 0; i--) {   /* the newest is drawn first */
+        Shape s = { 0 };
+        s.nv = 4; s.tex = 1; s.semi = (uint8_t)semi;
+        for (int k = 0; k < 4; k++) {
+            const int px = (k & 1 ? 256 : 0) - 256 * i, py = k & 2 ? 128 : -128;
+            s.at[k] = ~0u; s.xy[k] = (uint16_t)px | (uint32_t)(uint16_t)py << 16;
+            s.col[k] = grey & 0xFFFFFF; s.uv[k] = (k & 1 ? 0xFFu : 0) | (k & 2 ? 0xFF00u : 0);
+        }
+        s.uv[0] |= ((0x1FF - (x + 3 * y)) << 6 | 0x2B) << 16;
+        s.uv[1] |= page << 16;
+        const uint32_t tk = dl_token();
+        dl_put(key, pic_make(&s, tk), tk, 9);
+    }
+    const DlItem on = { 16 | 16 << 5 | (x << 7 & 255) >> 3 << 10 | (y << 7 & 255) >> 3 << 15, DL_WINDOW, 0xE1000000u | page, 0, 0, 2, 1 };
+    dl_add(key, on);
+    cpu.cycles += 48;
+}
+static int sh_wall_on(void) { return sh_on() && gte_dcls == DCLS_NONE && dl_n + 8 < DL_POOL; }
+int rt_hook_8003528c(void) {   /* the one behind */
+    if (!sh_wall_on()) return 0;
+    const uint32_t gp = cpu.r[28], x = mem_r32(gp + 0x1EC);
+    sh_wall(0x1F5, x == 2 ? 0x1A : 0x19, x, mem_r32(gp + 0x1F0), ((uint32_t)mem_r8(gp + 0x20D) - mem_r8(gp + 0x20C)) * 0x10101u, 0);
+    return 1;
+}
+void f_8003528c(void);
+int rt_hook_80034fdc(void) {   /* it, and the one coming in over it */
+    if (!sh_wall_on()) return 0;
+    const uint32_t gp = cpu.r[28], x = mem_r32(gp + 0x1E4), ra = cpu.r[31];
+    cpu.r[31] = 0x8003500Cu; f_8003528c(); cpu.r[31] = ra;
+    sh_wall(0x1F4, x == 2 ? 0x3A : 0x39, x, mem_r32(gp + 0x1E8), mem_r8(gp + 0x20C) * 0x10101u, 1);
+    return 1;
+}
+/* two pictures of the menus */
+int rt_hook_8003f0f0(void) {   /* always the same one, 20 x 6 */
+    static const uint32_t xy[4] = { 0xFFB500D2u, 0xFFB500E6u, 0xFFBB00D2u, 0xFFBB00E6u }, uv[4] = { 0x64FB94C0u, 0x001E94D4u, 0xA0C0u, 0xA0D4u };
+    if (!sh_on()) return 0;
+    Shape s = { 0 };
+    s.nv = 4; s.tex = s.raw = 1;
+    for (int k = 0; k < 4; k++) { s.at[k] = ~0u; s.xy[k] = xy[k]; s.uv[k] = uv[k]; }
+    if (!sh_put(1, &s)) return 0;
+    cpu.cycles += 12;
+    return 1;
+}
+void f_80089fa4(void);
+int rt_hook_80095140(void) {   /* at a0, a1: a place, margins and a length of its own from gp+0x834 on */
+    if (!sh_on()) return 0;
+    const Cpu was = cpu;
+    const uint32_t gp = cpu.r[28], x = cpu.r[4], y = cpu.r[5];
+    const int len = (int16_t)mem_r16(gp + 0x834);
+    const uint32_t l = mem_r16(gp + 0x840) + x - mem_r16(gp + 0x83C), r = mem_r16(gp + 0x840) + mem_r16(gp + 0x83C) + x + (uint32_t)(len * 512 / 320);
+    const uint32_t t = mem_r16(gp + 0x842) + y - mem_r16(gp + 0x83E), b = mem_r16(gp + 0x842) + mem_r16(gp + 0x83E) + y + (uint32_t)len;
+    cpu.r[4] = 0x1AB; cpu.r[31] = 0x80095164u;
+    cpu.cycles += 4;
+    f_80089fa4();   /* where a picture of this number is in the texture sheet */
+    const uint32_t tex = cpu.r[2];
+    Shape s = { 0 };
+    s.nv = 4; s.tex = 1;
+    for (int k = 0; k < 4; k++) { s.at[k] = ~0u; s.xy[k] = ((k & 1 ? r : l) & 0xFFFF) | ((k & 2 ? b : t) & 0xFFFF) << 16; s.col[k] = 0xFFFF; }
+    s.uv[0] = mem_r32(tex); s.uv[1] = mem_r32(tex + 4); s.uv[2] = mem_r16(tex + 8); s.uv[3] = mem_r16(tex + 10);
+    if (!sh_put(1, &s)) { cpu = was; return 0; }
+    cpu.r[31] = was.r[31];
+    cpu.cycles += 8;
     return 1;
 }

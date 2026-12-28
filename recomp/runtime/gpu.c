@@ -2840,6 +2840,7 @@ static int cmd_len(uint32_t c) {
     return 1;
 }
 
+static void set_window(uint32_t v) { g.twmx = v & 31; g.twmy = (v >> 5) & 31; g.twox = (v >> 10) & 31; g.twoy = (v >> 15) & 31; }
 static void set_texpage(uint32_t v) {
     g.tpx = (v & 15) * 64;
     g.tpy = ((v >> 4) & 1) * 256;
@@ -4089,7 +4090,7 @@ void gpu_gp0(uint32_t v) {
         if (op >= 0xE1 && op <= 0xE6) {
             switch (op) {
             case 0xE1: set_texpage(v); break;
-            case 0xE2: g.twmx = v & 31; g.twmy = (v >> 5) & 31; g.twox = (v >> 10) & 31; g.twoy = (v >> 15) & 31; break;
+            case 0xE2: set_window(v); break;
             case 0xE3: if (glass_n) gpu_glass_flush(); lens_n = 0; g.dx1 = v & 1023; g.dy1 = (v >> 10) & 511; dup_gen++; hud_3d = 0; break;   /* new frame for the repeat check */
             case 0xE4: g.dx2 = v & 1023; g.dy2 = (v >> 10) & 511; break;
             case 0xE5: g.offx = sext11(v); g.offy = sext11(v >> 11); break;

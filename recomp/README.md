@@ -417,7 +417,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   How each layer is drawn (area, offset, clear) is read from the game's own structure (`runtime/layerenv.h`;
   `RUGRATS_NATIVEENV=0` = from the PS1 commands, `2` = compare).
   What is on screen comes from its display structure in the same way (`runtime/dispenv.h`; `RUGRATS_NATIVEDISP=0` / `2`).
-  HUD, sprites, shadows, fades and text go straight into the draw list, without PS1 packets (`runtime/shapelib.h`;
+  HUD, sprites, water, menu wallpaper, shadows, fades and text go straight into the draw list, without PS1 packets (`runtime/shapelib.h`;
   `RUGRATS_NATIVESHAPE=0` = off).
   Textures are worked out once, palette included, into a texture array of our own (`runtime/texstore.h`; `RUGRATS_NATIVETEX=0` = read them
   from the copy of the PS1's video memory, `RUGRATS_NATIVETEXLOG=1`), again only when the game changes them; that copy is only sent to the GPU

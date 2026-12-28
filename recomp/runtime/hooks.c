@@ -3447,7 +3447,7 @@ int rt_hook_8003f934(void) {
 void f_8002407c(void);
 /* gte.c project.h: these three without the GTE (native renderer) */
 int gte_native_on(void);
-void gte_project_list(void); void gte_project_shadow(void); void gte_project_sprites(void);
+void gte_project_list(void); void gte_project_shadow(void); void gte_project_sprites(void); void gte_project_water(void);
 int rt_hook_8002407c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
@@ -6139,7 +6139,7 @@ int rt_hook_80030ce0(void) {
     const int prev = gte_dcls;
     const unsigned prev_bits = gte_oid_bits;
     in = 1; gte_dcls = DCLS_OBJ; gte_oid_bits = 0;
-    f_80030ce0();
+    if (gte_native_on()) gte_project_water(); else f_80030ce0();
     in = 0; gte_dcls = prev; gte_oid_bits = prev_bits;
     return 1;
 }

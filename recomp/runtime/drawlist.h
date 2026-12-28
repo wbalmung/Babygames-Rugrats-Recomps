@@ -7,6 +7,7 @@
    RUGRATS_NATIVELIST=0 = off, RUGRATS_NATIVELISTLOG=1 = counts, and the packets that are still the game's */
 #define DL_WORD 0xDB0000u     /* + the batch: what the packet of a list holds (gpu_draw_list) */
 #define DL_MODE 0xDA0000u     /* only a drawing mode (e1), before a text */
+#define DL_WINDOW 0xD90000u   /* that and a texture window (addr) */
 #define DL_KEYS 2048
 #define DL_POOL 32768
 #define DL_OUT (1u << 17)
@@ -188,6 +189,7 @@ int gpu_draw_list(uint32_t pkt, int n) {
         case PIC_WORD: pic_mark(it.word); break;
         case MESH_WORD: mesh_mark(it.word); break;
         case DL_MODE: break;
+        case DL_WINDOW: set_window(it.addr); break;
         default:
             for (uint32_t j = 1; j <= it.n; j++) { gpu_src_addr = (it.addr + 4 * j) & 0x7FFFFCu; gpu_gp0(mem_r32(0x80000000u | gpu_src_addr)); }
         }

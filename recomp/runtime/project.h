@@ -226,6 +226,63 @@ void gte_project_sprites(void) {
     r[2] = shown; r[29] = sp; r[31] = ra;
 }
 
+/* 80030ce0: a water surface of a room: a0 it (+4 kind, +8 box: least x, y, z, most x, y, z), a1 the picture (x, y, w, h). A grid of points
+   0x400 apart, two rows at a time in the scratchpad (12 bytes each, by threes), a textured face between every four */
+void f_80032cf4(void); void f_8009fd08(void);
+int gpu_water(int key, const uint32_t at[4], uint32_t col, const uint32_t uv[4], int semi);   /* shapelib.h */
+void gte_project_water(void) {
+    uint32_t *r = cpu.r;
+    const uint32_t it = r[4], pic = r[5], box = it + 8, sp = r[29], ra = r[31], gp = r[28], fp = sp - 0x90;
+    cpu.cycles += 4;
+    r[29] = fp; r[4] = box; r[31] = 0x80030D20u; f_80032cf4();   /* in the picture at all? */
+    const uint32_t kind = mem_r16(it + 4), how = mem_r32(0x800C469Cu) + 36 * kind;
+    const uint32_t tex = r[2] && (int32_t)kind < (int32_t)mem_r32(0x800C46A0u) ? mem_r32(how + 0x20) : 0;
+    if (!tex) { r[29] = sp; r[31] = ra; return; }
+    const int x0 = (int16_t)mem_r16(box), z0 = (int16_t)mem_r16(box + 4), nx = ((int16_t)mem_r16(box + 8) - x0) / 1024, nz = ((int16_t)mem_r16(box + 12) - z0) / 1024;
+    const int px = (int16_t)mem_r16(pic), py = (int16_t)mem_r16(pic + 2), pw = (int16_t)mem_r16(pic + 4), ph = (int16_t)mem_r16(pic + 6);
+    const uint32_t other = mem_r32(0x800C3FACu), page = mem_r16(tex + 6) | (other ? mem_r16(gp + 0x16C) : mem_r16(how + 12)) << 5;
+    const uint32_t col = other ? mem_r8(gp + 0x178) | (uint32_t)mem_r8(gp + 0x17C) << 8 | (uint32_t)mem_r8(gp + 0x180) << 16 : mem_r32(how + 8) & 0xFFFFFF;
+    const uint32_t uv[4] = { mem_r32(tex), mem_r16(tex + 4) | page << 16, mem_r16(tex + 8), mem_r16(tex + 10) };
+    const int semi = !(mem_r32(how) & 0x10), groups = nx < 0 ? 0 : nx / 3 + 1;
+    uint32_t row[2] = { 0x1F800000u, 0x1F800000u + 36u * (uint32_t)groups };
+    for (int j = 0; j <= nz || !j; j++) {
+        const uint32_t to = row[j ? 1 : 0];
+        for (int i = 0; i < 3 * groups; i++) {
+            const uint32_t v = fp + 0x20 + 8u * (uint32_t)(i % 3), o = to + 12u * (uint32_t)i;
+            mem_w16(v, (uint16_t)(x0 + 1024 * i)); mem_w16(v + 2, (uint16_t)(mem_r16(box + 2) + mem_r16(gp + 0x174))); mem_w16(v + 4, (uint16_t)(z0 + 1024 * j));
+            const uint32_t z = pj_point(v, o) & 0xFFFF;
+            r[31] = 0x80030ED4u; f_8009fd08();   /* how far the picture is */
+            const int x = (int16_t)mem_r16(o), y = (int16_t)mem_r16(o + 2);
+            mem_w32(o + 4, z);
+            mem_w16(o + 6, (uint16_t)((x < px) | (px + pw < x) << 1 | (y < py) << 2 | (py + ph < y) << 3 | ((int32_t)z < (int32_t)r[2]) << 4 | (z > 0xFDE8) << 5));
+            if (i % 3 == 2) cpu.cycles += 24;
+        }
+        if (!j) continue;
+        for (int i = 0; i < nx; i++) {
+            const uint32_t a = row[0] + 12u * (uint32_t)i, b = row[1] + 12u * (uint32_t)i, at[4] = { a, a + 12, b, b + 12 };
+            cpu.cycles += 8;
+            if (mem_r16(a + 6) & mem_r16(a + 18) & mem_r16(b + 6) & mem_r16(b + 18)) continue;   /* all beside it on one side */
+            const uint32_t z = ((uint32_t)mem_r16(a + 4) + mem_r16(a + 16) + mem_r16(b + 4) + mem_r16(b + 16)) >> 4;
+            if (z > 0x4000) continue;
+            cpu.cycles += 4;
+            if (gpu_water((int)(z >> 3), at, col, uv, semi)) { cpu.cycles += 4; continue; }
+            const uint32_t ring = 0x800DE3B0u;   /* a corner not known in the world: the packet, as the game makes it */
+            if (mem_r32(ring + 8) < mem_r32(ring) + 0x28) mem_w32(ring, mem_r32(ring + 4));
+            const uint32_t p = mem_r32(ring);
+            mem_w8(p + 3, 9); mem_w32(p + 4, col | (semi ? 0x2E000000u : 0x2C000000u));
+            for (uint32_t k = 0; k < 4; k++) { mem_w32(p + 8 + 8 * k, mem_r32(at[k])); mem_w32(p + 12 + 8 * k, uv[k]); }
+            const uint32_t r17 = r[17], r18 = r[18];
+            r[17] = a; r[18] = b;   /* where our link hook looks for the corners */
+            r[4] = z >> 3; r[5] = p; r[31] = 0x800317A8u; f_80021f78();
+            r[17] = r17; r[18] = r18;
+            mem_w32(ring, mem_r32(ring) + 0x28);
+        }
+        const uint32_t t = row[0]; row[0] = row[1]; row[1] = t;
+        cpu.cycles += 8;
+    }
+    r[29] = sp; r[31] = ra;
+}
+
 /* The library's own: a point (8009fd88), three (8009fdb8: the water) or four (8009fe78) on the screen, depth / 4 of the last returned.
    They also hand out the chip's depth cue and error flags, which nobody here reads */
 static void pj_lib(const uint32_t *v, const uint32_t *out, int n, uint32_t cue, uint32_t flags) {
