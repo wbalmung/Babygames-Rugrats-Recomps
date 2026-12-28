@@ -4143,7 +4143,6 @@ void gpu_gp0(uint32_t v) {
         }
         if (op == 0x00 || op == 0x01 || (op >= 0x03 && op < 0x20) || op >= 0xE0) {
             if (op == 0x1F) g.irq = 1;
-            if ((v & 0xFFFF0000u) == DL_WORD) dl_run(v);
             if ((v & 0xFFFF0000u) == MESH_WORD) mesh_mark(v);
             if ((v & 0xFFFF0000u) == ROOM_WORD) room_mark(v);
             if ((v & 0xFFFF0000u) == LOOSE_WORD) loose_mark(v);
@@ -4175,28 +4174,17 @@ void gpu_gp0(uint32_t v) {
     }
 }
 
+#include "dispenv.h"
 void gpu_gp1(uint32_t v) {
     int op = (v >> 24) & 0x3F;
+    if (dp_cmp) dp_compare(v);
     switch (op) {
     case 0x00: { uint16_t keep[1]; (void)keep; gpu_init(); break; }
     case 0x01: g.fifo_n = 0; g.xfer = 0; break;
     case 0x02: g.irq = 0; break;
     case 0x03: g.disp_off = v & 1; break;
     case 0x04: g.dma_dir = v & 3; break;
-    case 0x05: {
-        int nx = v & 0x3FE, ny = (v >> 10) & 0x1FF;
-        if (nx != g.disp_x || ny != g.disp_y) {
-            if (glass_n) gpu_glass_flush();
-            gpu_flips++;
-            if (subpx_byflip()) { subpx_gen++; subpx_noflip = 0; }
-            static int fl = -1;
-            if (fl < 0) fl = getenv("RUGRATS_FLIPLOG") != NULL;
-            unsigned hooks_frame(void);
-            if (fl) rt_logf("flip vbl %u to %d,%d cyc %u ra %08x\n", hooks_frame(), nx, ny, (unsigned)cpu.cycles, cpu.r[31]);
-        }
-        g.disp_x = nx; g.disp_y = ny;
-        break;
-    }
+    case 0x05: disp_start(v & 0x3FE, (v >> 10) & 0x1FF); break;
     case 0x06: g.h1 = v & 0xFFF; g.h2 = (v >> 12) & 0xFFF; break;
     case 0x07: g.v1 = v & 0x3FF; g.v2 = (v >> 10) & 0x3FF; break;
     case 0x08: g.mode = v & 0xFF; break;

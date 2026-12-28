@@ -5,7 +5,7 @@
    is in the game's own table, each piece knows which packet was the bucket's first when it came.
    Order: buckets from far (2047) to near (0), the newest piece of a bucket first; then the first-person item (dl_top).
    RUGRATS_NATIVELIST=0 = off, RUGRATS_NATIVELISTLOG=1 = counts, and the packets that are still the game's */
-#define DL_WORD 0xDB0000u
+#define DL_WORD 0xDB0000u     /* + the batch: what the packet of a list holds (gpu_draw_list) */
 #define DL_MODE 0xDA0000u     /* only a drawing mode (e1), before a text */
 #define DL_KEYS 2048
 #define DL_POOL 32768
@@ -161,15 +161,17 @@ uint32_t dl_merge(uint32_t list) {
     }
     return p;
 }
-static void dl_run(uint32_t w) {
+/* a packet of a layer's list, n words (hw.c): 1 = it stood for a batch, now drawn */
+int gpu_draw_list(uint32_t pkt, int n) {
+    if (n != 1 || g.xfer || g.fifo_n) return 0;
+    const uint32_t src = (pkt + 4) & 0x7FFFFCu, w = mem_r32(0x80000000u | src);
     const unsigned b = w & 0xFFFFu;
-    if (b >= DL_BATCH || !dl_batch[b].addr || dl_batch[b].addr != gpu_src_addr) return;
-    const uint32_t src = gpu_src_addr;
+    if ((w & 0xFFFF0000u) != DL_WORD || b >= DL_BATCH || dl_batch[b].addr != src) return 0;
     if (dl_wr - dl_batch[b].at <= DL_OUT) for (int i = 0; i < dl_batch[b].n; i++) {
         const DlItem it = dl_out[(dl_batch[b].at + (unsigned)i) & (DL_OUT - 1)];
         cpu.cycles += it.n + 1u;   /* the time the list takes to send, as ever */
         gpu_src_addr = it.addr;
-        if (it.has_e1) gpu_gp0(it.e1);
+        if (it.has_e1) set_texpage(it.e1);
         switch (it.word & 0xFFFF0000u) {
         case ROOM_WORD: room_mark(it.word); break;
         case LOOSE_WORD: loose_mark(it.word); break;
@@ -182,4 +184,5 @@ static void dl_run(uint32_t w) {
     }
     cpu.cycles -= 2;
     gpu_src_addr = src;
+    return 1;
 }

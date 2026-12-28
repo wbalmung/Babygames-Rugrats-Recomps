@@ -95,6 +95,8 @@ static Hook HOOKS[] = {
     { 0x8009fc38u, "rotate a short vector (plain arithmetic, matmath.h)" },
     { 0x8009fc64u, "rotate a short vector, matrix already set (plain arithmetic, matmath.h)" },
     { 0x8009db08u, "LoadImage: the image is taken from game memory (native renderer: teximg.h)" },
+    { 0x8009ca94u, "PutDispEnv: what is on screen, from the game's structure (native renderer: dispenv.h)" },
+    { 0x8009c1ccu, "SetDispMask: screen on / black (native renderer: dispenv.h)" },
     { 0x8009f9c8u, "matrix x matrix into the first (plain arithmetic, matmath.h)" },
     { 0x8009fad8u, "matrix x matrix into the second (plain arithmetic, matmath.h)" },
     { 0x800239e8u, "which way a triangle faces (native renderer: project.h)" },

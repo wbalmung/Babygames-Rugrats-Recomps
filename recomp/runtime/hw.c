@@ -238,6 +238,7 @@ uint32_t gpu_frame_tok;   /* +1 per frame (layer 4 env): the side bars are paint
 enum { RAM = 0x1FFFFF };
 static const uint32_t layer_env[2][GAME_LAYERS] = GAME_LAYER_ENV;   /* game.h */
 int gpu_layer_env(uint32_t pkt, int n);   /* layerenv.h */
+int gpu_draw_list(uint32_t pkt, int n);   /* drawlist.h */
 static int layer_note(uint32_t addr, int n) {
     if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][GAME_LAYERS - 1]) return 0;
     uint32_t w0;
@@ -307,7 +308,7 @@ static void dma_run(int ch) {
             memcpy(&hdr, ram + addr, 4);
             int n = hdr >> 24;
             { extern int gpu_cmdlog; if (gpu_cmdlog && n) rt_logf("pkt %06x\n", addr); }
-            const int taken = layer_note(addr, n);
+            const int taken = layer_note(addr, n) || gpu_draw_list(addr, n);
             if (n && layerlog_on()) { uint32_t w0, w1; memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4); memcpy(&w1, ram + ((addr + 8) & 0x7FFFFC), 4);
                 rt_logf("layer %d pkt %06x n %d cmd %08x v %d,%d\n", gpu_layer, addr, n, w0, (int16_t)(w1 & 0xFFFF), (int16_t)(w1 >> 16)); }
             for (int i = 0; i < n && !taken; i++) {
