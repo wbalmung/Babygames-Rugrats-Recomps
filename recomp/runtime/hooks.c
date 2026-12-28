@@ -4472,7 +4472,9 @@ static int nobj_flat(const HwRoomVert *A, const HwRoomVert *B) {   /* two triang
 }
 /* Details painted onto a model (eyes, badges, stripes) are faces in the plane of the face below. The game orders them by the
    face flags 8 (one step nearer) and 0x10 (one step further, 800104b4), else by chance of their average depth. Here each such
-   face is lifted off the one below by 3 units: on top is the flagged one, else the smaller, else the first in the model. */
+   face is lifted off the one below by 3 units: on top is the flagged one, else the smaller, else the first in the model.
+   twice: both sides of the face are in the list; its size counts once (DiDi's eyes are the same triangles as her green glasses,
+   but two-sided: counted double they went under). */
 static double nobj_area(const HwRoomVert *q) {
     const double a[3] = { q[1].x - q[0].x, q[1].y - q[0].y, q[1].z - q[0].z }, b[3] = { q[2].x - q[0].x, q[2].y - q[0].y, q[2].z - q[0].z };
     const double x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
@@ -4483,13 +4485,13 @@ static int nobj_under(int a, int b, const int8_t *pri, const double *ar) {   /* 
     if (fabs(ar[a] - ar[b]) > 0.02 * (ar[a] + ar[b])) return ar[a] > ar[b];
     return a > b;
 }
-static int nobj_layers(HwRoomVert *v, int n, const int *own, int faces, const int8_t *pri) {
+static int nobj_layers(HwRoomVert *v, int n, const int *own, int faces, const int8_t *pri, const uint8_t *twice) {
     static double ar[NOBJ_FACES];
     static uint8_t lay[NOBJ_FACES];
     static struct { int a, b; } pr[8192];   /* a under b */
     int np = 0, top = 0;
     memset(ar, 0, (size_t)faces * sizeof *ar); memset(lay, 0, (size_t)faces);
-    for (int i = 0; i < n; i += 3) ar[own[i / 3]] += nobj_area(v + i);
+    for (int i = 0; i < n; i += 3) ar[own[i / 3]] += nobj_area(v + i) / (1 + twice[own[i / 3]]);
     static float nm[NOBJ_FACES * 4][3];   /* directions first: nearly all pairs end there */
     for (int i = 0; i < n; i += 3) {
         const HwRoomVert *q = v + i;
@@ -4532,6 +4534,7 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
     static int own[NOBJ_FACES * 6], gown[NOBJ_FACES * 2];
     static uint16_t half[2][NOBJ_FACES * 4];   /* nobj[].tri: front, back */
     static int8_t pri[NOBJ_FACES];
+    static uint8_t twice[NOBJ_FACES];
     nobj[k].semi = 0;
     const uint32_t vt = mem_r32(m + 0x14), ct = mem_r32(m + 0x18);
     int n = 0, nb = 0, ng = 0, face = 0, *rd = nobj[k].rd;
@@ -4553,6 +4556,7 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
             const uint32_t fl = mem_r32(p), ix = mem_r32(p + 4), col = mem_r32(p + 8);
             pri[face] = fl & 0x10 ? -1 : fl & 8 ? 1 : 0;
             const int glass = nobj_glass(fl, tex, nobj[k].mod);
+            twice[face] = !glass && fl & 1;
             if (glass) { nobj[k].semi = 1; pri[face] += 3; if (!glass_native()) continue; }   /* those lie on top of solid ones in their plane */
             HwRoomVert v[4] = { 0 };
             uint32_t uv[4] = { 0 }, cl = 0, pg = 0, lo[2] = { 255, 255 }, hi[2] = { 0, 0 };
@@ -4603,6 +4607,7 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
                 }
             }
             if (pl[0] != 0 || pl[1] != 0 || pl[2] != 0) {
+                twice[face] = 1;
                 for (int s = 0; s < 2; s++) for (int j = 0; j < 12; j++) {
                     HwRoomVert q = v[ord[j / 6][j % 6]];
                     for (int x = 0; x < 4; x++) q.pl[x] = s ? -pl[x] : pl[x];
@@ -4621,7 +4626,7 @@ static const char *nobj_build(int k, uint32_t m) {   /* NULL = on the GPU, else 
     memcpy(fr + n, gl, (size_t)ng * sizeof *gl);   /* (after the solid ones while the layers are worked out) */
     for (int i = 0; i < ng / 3; i++) own[n / 3 + i] = gown[i];
     /* on every change (models that move or are made anew keep their order too); only huge ones that keep changing are left out */
-    if (n + ng <= 512 * 3 || nobj[k].builds < 8) { nobj[k].builds++; nobj[k].layers = nobj_layers(fr, n + ng, own, face, pri); }
+    if (n + ng <= 512 * 3 || nobj[k].builds < 8) { nobj[k].builds++; nobj[k].layers = nobj_layers(fr, n + ng, own, face, pri, twice); }
     if (rd[2] < 0) rd[0] = rd[1] = rd[2] = rd[3] = 0;
     memmove(fr + n + nb, fr + n, (size_t)ng * sizeof *gl);
     memcpy(fr + n, bk, (size_t)nb * sizeof *bk);
@@ -4779,6 +4784,15 @@ static int nobj_list(int k, int back) {
    egg basket; vm_top_draw), one number per item; ov_flat = one see-through panel at its place in the list (dark_panel, its depth at 1/4).
    nobj_twin: the same model address holding another shape in the same frame (the egg mounds, EB_HEAP) */
 static int ov_group, ov_flat, nobj_twin;
+/* The logo of the loading card (two objects, 8008e...: its shape and its letters) after a level's intro: the level is still drawn
+   under the card, so the logo went in with the rooms and the card's white covered it. Drawn like a menu icon instead: at its own
+   place in the list, by a depth of its own. RUGRATS_NATIVECARD=0 = off */
+static int card_logo;
+static int card_ra(uint32_t ra) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_NATIVECARD"); on = e ? atoi(e) != 0 : 1; }
+    return on && (ra == 0x8008eb48u || ra == 0x8008edacu || ra == 0x8008ee58u || ra == 0x8008f050u);
+}
 /* The see-through faces of a model, back to front as the game's ordering table has them: by its key (average depth of the first
    three corners / 8, flags 8 and 0x10 one step nearer / further), at the same key the later face first. They go in as one packet
    at their average key, so other see-through things (shadows, sprites) keep their place before or behind them. */
@@ -4829,6 +4843,7 @@ static void obj_glass(int k, uint32_t m, const double r[9], const double t[3], c
     room_packet_at((int)(sum / n), NOBJ_FIRST + k, mt, two, nobj[k].rd);
     rp_n = rp_sub = 0;
 }
+int gpu_rooms_shown(void);
 static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces; args as 80010000: a0 model, a1 ordering table, a2 draw parameters, a3 its bits in use */
     static int nearest = -1, lg, lens;
     const uint32_t m = cpu.r[4], par = cpu.r[6];
@@ -4840,7 +4855,7 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
     static int posed = -1;
     if (posed < 0) { const char *e = getenv("RUGRATS_NATIVEPOSED"); posed = e ? atoi(e) != 0 : 1; }
     if (!posed && gte_oid_fixed >= 4091u && gte_oid_fixed <= 4095u) return 0;
-    const int bone = cpu.r[31] == 0x80032348u, icon = cpu.r[31] == 0x80094f3cu;
+    const int bone = cpu.r[31] == 0x80032348u, icon = cpu.r[31] == 0x80094f3cu || (card_logo && gpu_rooms_shown());
     if (bone && nearest > 1) return 0;
     double ox, oy, h, w, r[9], t[3];
     gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
@@ -4906,7 +4921,6 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
                     (gte_oid_fixed == 4093u ? HWR_BODY : gte_oid_fixed == 4092u ? HWR_LOW : 0);
     const int solid = nobj[k].solid && (!pick || nobj_list(k, gte_obj_backface)), as = pick ? two | HWR_PICK : two;
     if (lg && present_count % 100 == 0) rt_logf("f%u native objects: drew %08x, list %08x, class %d, centre %.0f %.0f %.0f, caller %08x, solid %d\n", present_count, m, cpu.r[5], gte_dcls, t[0], t[1], t[2], cpu.r[31], nobj[k].solid);
-    int gpu_rooms_shown(void);
     if (ov_group && solid) room_packet_at(ROOM_KEY, NOBJ_FIRST + k, mt, as, nobj[k].rd);   /* the item has an emptied list */
     else if ((icon || !gpu_rooms_shown()) && solid) {   /* a HUD or menu icon, or no rooms (title screen): at its own place among the 2D packets, a step behind its see-through faces */
         const int key = (int)(t[2] * 3 * (int32_t)gte_read(61) / 4096) / 8 + 1;
@@ -5281,6 +5295,7 @@ static void eb_world(uint32_t o);
 int rt_hook_80031b84(void) {
     static int in;
     if (eb_in) return 0;                         /* the first-person basket: as it is */
+    if (!in) card_logo = card_ra(cpu.r[31]);
     if (!in && !vm_draw && mem_r16(cpu.r[4] + 0x96) == 794 && mem_r32(0x800C5678u) == 18) eb_world(cpu.r[4]);   /* the eggs in Egg Hunt's basket */
     if (!in) { void hooks_night_obj(uint32_t obj); hooks_night_obj(cpu.r[4]); }   /* "Let There Be Light" Fixes */
     if (!in) { void hooks_spin_far(uint32_t obj); hooks_spin_far(cpu.r[4]); }     /* spinners in inactive rooms */
