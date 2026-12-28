@@ -409,7 +409,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   are followed without rounding (`RUGRATS_EXACTBONE=0` = old). The game's matrix routines run as plain arithmetic
   with the same results in every renderer (`RUGRATS_MATMATH=0` = GTE, `2` = compare both). The picture it draws into covers
   only the upper half of the PS1's video memory, where the game's two pictures are: half the graphics memory
-  (`RUGRATS_HALFTARGET=0` = all of it). The sky, the shadows under characters and pickup sprites are put on the screen without
+  (`RUGRATS_HALFTARGET=0` = all of it). The sky, the water, the shadows under characters and pickup sprites are put on the screen without
   the GTE (`runtime/project.h`; `RUGRATS_NATIVEPROJ=0` = old, `2` = compare), the sprites without rounding to whole units
   (`RUGRATS_EXACTSPRITE=0` = old).
   Textures are worked out once, palette included, into a texture array of our own (`runtime/texstore.h`; `RUGRATS_NATIVETEX=0` = read them

@@ -500,6 +500,37 @@ static void gte_log_op(const char *name, uint32_t in[9]) {
             gte_read(63));
 }
 
+/* twice the area of a screen triangle: > 0 = seen from the front, else the game leaves the face out (NCLIP). has: 1 = the point has a
+   fraction (frac, 1/256 pixel) */
+static int64_t face_area(const int16_t xy[][2], const uint8_t has[3], const int16_t frac[3][2]) {
+    int64_t v = (int64_t)xy[0][0] * xy[1][1] + (int64_t)xy[1][0] * xy[2][1] + (int64_t)xy[2][0] * xy[0][1]
+              - (int64_t)xy[0][0] * xy[2][1] - (int64_t)xy[1][0] * xy[0][1] - (int64_t)xy[2][0] * xy[1][1];
+    /* Sub-pixel face culling (2026-11-13): the game culls faces by the sign of this whole-pixel area. A face
+       seen nearly edge-on (lamp base side faces, back corners ~0.6 px above the front ones) rounds its corners
+       onto one row as the camera turns -> area 0 -> culled, then back: at 9x a large wedge blinks. When all
+       three entries have exact positions and the exact area's sign differs, return that sign (+-1). Normal
+       faces keep the hardware value bit-for-bit. RUGRATS_NCLIPFIX=0 = hardware behaviour. */
+    static int ncfix = -1;
+    if (ncfix < 0) { const char *e = getenv("RUGRATS_NCLIPFIX"); ncfix = e ? atoi(e) != 0 : 1; }
+    if (ncfix && opt.subpixel && has[0] == 1 && has[1] == 1 && has[2] == 1) {
+        double ex[3], ey[3];
+        for (int k = 0; k < 3; k++) { ex[k] = xy[k][0] + frac[k][0] / 256.0; ey[k] = xy[k][1] + frac[k][1] / 256.0; }
+        const double p = (ex[1] - ex[0]) * (ey[2] - ey[0]) - (ex[2] - ex[0]) * (ey[1] - ey[0]);
+        const int ps = p > 1.0 / 64 ? 1 : p < -1.0 / 64 ? -1 : 0, vs = v > 0 ? 1 : v < 0 ? -1 : 0;
+        if (ps && ps != vs) v = ps;
+    }
+    /* Hedge backs (2026-11-14, user preferred it): while the stick camera looks over the walls (hooks.c sets
+       gte_backface_frame during this frame's room traversal), room faces seen from behind are drawn too (the
+       far side of hedges seen from above). Rooms only; objects, HUD and the game's own camera untouched.
+       RUGRATS_BACKFACE=0 = off. */
+    if (v < 0 && gte_dcls == DCLS_ROOM && gte_backface_frame == present_count && hooks_pkt_room()) { v = -v; gpu_backface_note(xy); }
+    /* Tree backs (2026-11-14): props (not characters) in the gap-table levels, see hooks.c dcls_run. */
+    if (v < 0 && gte_dcls == DCLS_OBJ && gte_obj_backface && hooks_pkt_room()) { v = -v; gpu_backface_note(xy); }
+    /* Packet ring nearly full this frame (hooks.c hooks_pkt_full, Reptar 2010 crash): drop further room / object
+       faces rather than let the frame overrun the game's packet ring (corrupt list, crash). */
+    if (v > 0 && (gte_dcls == DCLS_ROOM || gte_dcls == DCLS_OBJ) && hooks_pkt_full()) v = 0;
+    return v;
+}
 void gte_op(uint32_t op) {
     uint32_t log_in[9];
     if (gte_log_left > 0 && ((op & 0x3F) == 0x01 || (op & 0x3F) == 0x30)) {
@@ -529,32 +560,7 @@ void gte_op(uint32_t op) {
         }
         break;
     case 0x06: { /* NCLIP */
-        int64_t v = (int64_t)SXY[0][0] * SXY[1][1] + (int64_t)SXY[1][0] * SXY[2][1] + (int64_t)SXY[2][0] * SXY[0][1]
-                  - (int64_t)SXY[0][0] * SXY[2][1] - (int64_t)SXY[1][0] * SXY[0][1] - (int64_t)SXY[2][0] * SXY[1][1];
-        /* Sub-pixel face culling (2026-11-13): the game culls faces by the sign of this whole-pixel area. A face
-           seen nearly edge-on (lamp base side faces, back corners ~0.6 px above the front ones) rounds its corners
-           onto one row as the camera turns -> area 0 -> culled, then back: at 9x a large wedge blinks. When all
-           three entries have exact positions and the exact area's sign differs, return that sign (+-1). Normal
-           faces keep the hardware value bit-for-bit. RUGRATS_NCLIPFIX=0 = hardware behaviour. */
-        static int ncfix = -1;
-        if (ncfix < 0) { const char *e = getenv("RUGRATS_NCLIPFIX"); ncfix = e ? atoi(e) != 0 : 1; }
-        if (ncfix && opt.subpixel && SXK[0] == 1 && SXK[1] == 1 && SXK[2] == 1) {
-            double ex[3], ey[3];
-            for (int k = 0; k < 3; k++) { ex[k] = SXY[k][0] + SXF[k][0] / 256.0; ey[k] = SXY[k][1] + SXF[k][1] / 256.0; }
-            const double p = (ex[1] - ex[0]) * (ey[2] - ey[0]) - (ex[2] - ex[0]) * (ey[1] - ey[0]);
-            const int ps = p > 1.0 / 64 ? 1 : p < -1.0 / 64 ? -1 : 0, vs = v > 0 ? 1 : v < 0 ? -1 : 0;
-            if (ps && ps != vs) v = ps;
-        }
-        /* Hedge backs (2026-11-14, user preferred it): while the stick camera looks over the walls (hooks.c sets
-           gte_backface_frame during this frame's room traversal), room faces seen from behind are drawn too (the
-           far side of hedges seen from above). Rooms only; objects, HUD and the game's own camera untouched.
-           RUGRATS_BACKFACE=0 = off. */
-        if (v < 0 && gte_dcls == DCLS_ROOM && gte_backface_frame == present_count && hooks_pkt_room()) { v = -v; gpu_backface_note(SXY); }
-        /* Tree backs (2026-11-14): props (not characters) in the gap-table levels, see hooks.c dcls_run. */
-        if (v < 0 && gte_dcls == DCLS_OBJ && gte_obj_backface && hooks_pkt_room()) { v = -v; gpu_backface_note(SXY); }
-        /* Packet ring nearly full this frame (hooks.c hooks_pkt_full, Reptar 2010 crash): drop further room / object
-           faces rather than let the frame overrun the game's packet ring (corrupt list, crash). */
-        if (v > 0 && (gte_dcls == DCLS_ROOM || gte_dcls == DCLS_OBJ) && hooks_pkt_full()) v = 0;
+        const int64_t v = face_area(SXY, SXK, SXF);
         set_mac(0, v);
         {   /* debug: with RUGRATS_GP0LOG, log every NCLIP of that vblank (face culling: MAC0 <= 0 = dropped) */
             extern int gpu_cmdlog;

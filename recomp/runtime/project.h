@@ -10,6 +10,8 @@ static int pj_mode(void) {
     if (m < 0) { const char *e = getenv("RUGRATS_NATIVEPROJ"); m = e ? atoi(e) : 1; }
     return m;
 }
+extern uint32_t tag_ld[32];
+int subpx_tag_get(uint32_t addr, uint32_t val, int *fx, int *fy);
 int gte_native_on(void) { return opt.native_rooms && pj_mode(); }
 static void pj_compare(uint32_t v, int sx, int sy, uint32_t sz) {
     static unsigned n, far_n, off1, off, zbad; static int worst;
@@ -210,4 +212,72 @@ void gte_project_sprites(void) {
         }
     }
     r[2] = shown; r[29] = sp; r[31] = ra;
+}
+
+/* The library's own: a point (8009fd88), three (8009fdb8: the water) or four (8009fe78) on the screen, depth / 4 of the last returned.
+   They also hand out the chip's depth cue and error flags, which nobody here reads */
+static void pj_lib(const uint32_t *v, const uint32_t *out, int n, uint32_t cue, uint32_t flags) {
+    uint32_t z[4] = { 0 };
+    for (int i = 0; i < n; i++) z[i] = pj_point(v[i], out[i]);
+    if (n >= 3) for (int i = 0; i < 3; i++) SZ[1 + i] = (uint16_t)z[n - 3 + i];   /* 8009fce8 reads them after */
+    mem_w32(cue, 0); mem_w32(flags, 0);
+    cpu.r[2] = z[n - 1] >> 2; cpu.r[3] = 0;
+    cpu.cycles += n == 4 ? 20 : 12;
+}
+int rt_hook_8009fd88(void) {
+    if (!gte_native_on()) return 0;
+    pj_lib(&cpu.r[4], &cpu.r[5], 1, cpu.r[6], cpu.r[7]);
+    return 1;
+}
+int rt_hook_8009fdb8(void) {
+    if (!gte_native_on()) return 0;
+    const uint32_t sp = cpu.r[29], out[3] = { cpu.r[7], mem_r32(sp + 0x10), mem_r32(sp + 0x14) };
+    pj_lib(&cpu.r[4], out, 3, mem_r32(sp + 0x18), mem_r32(sp + 0x1C));
+    return 1;
+}
+int rt_hook_8009fe78(void) {
+    if (!gte_native_on()) return 0;
+    const uint32_t sp = cpu.r[29], out[4] = { mem_r32(sp + 0x10), mem_r32(sp + 0x14), mem_r32(sp + 0x18), mem_r32(sp + 0x1C) };
+    pj_lib(&cpu.r[4], out, 4, mem_r32(sp + 0x20), mem_r32(sp + 0x24));
+    return 1;
+}
+/* which way faces look, from places on the screen (val, stored at src: with its fraction when it is known) */
+typedef struct { int16_t xy[3][2], f[3][2]; uint8_t has[3]; } PjFace;
+static void pj_corner(PjFace *t, int k, uint32_t val, uint32_t src) {
+    int fx = 0, fy = 0;
+    const int g = opt.subpixel && src < 0xFFFFFF00u && tag_src(src) ? subpx_tag_get(src, val, &fx, &fy) : -1;
+    t->xy[k][0] = (int16_t)val; t->xy[k][1] = (int16_t)(val >> 16);
+    t->f[k][0] = (int16_t)fx; t->f[k][1] = (int16_t)fy; t->has[k] = g < 0 ? 0 : g ? 1 : 2;
+}
+static int32_t pj_face(uint32_t ix, uint32_t pts, int a, int b, int c) {   /* corners by number in a list of 8 bytes each */
+    PjFace t;
+    const int n[3] = { a, b, c };
+    for (int k = 0; k < 3; k++) { const uint32_t at = pts + 8u * mem_r8(ix + (uint32_t)n[k]); pj_corner(&t, k, mem_r32(at), at); }
+    return (int32_t)face_area(t.xy, t.has, t.f);
+}
+static uint32_t pj_side(int32_t a) { return a < 2 ? 1 : a > 0x1D4C0 ? 2 : 0; }   /* 1 = from behind, 2 = too big to be true */
+int rt_hook_800239e8(void) {
+    if (!gte_native_on()) return 0;
+    const int32_t a = pj_face(cpu.r[4], cpu.r[5], 0, 1, 2);
+    mem_w32(cpu.r[6], (uint32_t)a);
+    cpu.r[2] = pj_side(a);
+    cpu.cycles += 12;
+    return 1;
+}
+int rt_hook_80023a8c(void) {
+    if (!gte_native_on()) return 0;
+    const uint32_t a = 0u - (uint32_t)pj_face(cpu.r[4], cpu.r[5], 3, 1, 2);
+    const int32_t b = pj_face(cpu.r[4], cpu.r[5], 0, 1, 2);
+    mem_w32(cpu.r[6], a + (uint32_t)b);
+    cpu.r[2] = pj_side((int32_t)a) | pj_side(b);
+    cpu.cycles += 20;
+    return 1;
+}
+int rt_hook_8009fe48(void) {
+    if (!gte_native_on()) return 0;
+    PjFace t;
+    for (int k = 0; k < 3; k++) pj_corner(&t, k, cpu.r[4 + k], tag_ld[4 + k]);
+    cpu.r[2] = (uint32_t)(int32_t)face_area(t.xy, t.has, t.f);
+    cpu.cycles += 12;
+    return 1;
 }

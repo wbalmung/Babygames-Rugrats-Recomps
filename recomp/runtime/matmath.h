@@ -6,7 +6,7 @@
    Native renderer: the bones of a character once more without rounding, for exact_mat (hooks.c).
    RUGRATS_MATMATH=0 = off, 2 = both and compare (log). RUGRATS_EXACTBONE=0 = the game's bones */
 void f_8009f2d8(void); void f_8009f398(void); void f_8009f488(void); void f_8009f598(void); void f_8009f724(void); void f_8009fe18(void); void f_8004a5dc(void);
-void f_8009fbe8(void); void f_8009fc38(void); void f_8009fc64(void);
+void f_8009f9c8(void); void f_8009fad8(void); void f_8009fbe8(void); void f_8009fc38(void); void f_8009fc64(void);
 static int mm_mode(void) {
     static int m = -1;
     if (m < 0) { const char *e = getenv("RUGRATS_MATMATH"); m = e ? atoi(e) : 1; }
@@ -76,6 +76,9 @@ static void mm_mul(int move) {
 }
 static void mm_mul0(void) { mm_mul(0); }
 static void mm_mul1(void) { mm_mul(1); }
+static void mm_into(uint32_t to) { const uint32_t r6 = cpu.r[6]; cpu.r[6] = to; mm_mul(0); cpu.r[6] = r6; }   /* 8009f9c8 into a0, 8009fad8 into a1 */
+static void mm_into0(void) { mm_into(cpu.r[4]); }
+static void mm_into1(void) { mm_into(cpu.r[5]); }
 /* a2 = rotation register x the long vector (r8, a1 + 4, a1 + 8): in two halves, as 15 bits each */
 static void mm_long(void) {
     uint32_t *r = cpu.r;
@@ -167,6 +170,8 @@ int rt_hook_8009f2d8(void) { return mm_run(mm_norm, f_8009f2d8, 0, 0, 0, 0, 0xFF
 int rt_hook_8009f398(void) { return mm_run(mm_ortho, f_8009f398, cpu.r[5], 5, 0, 0, MM_KEEP); }
 int rt_hook_8009f488(void) { return mm_run(mm_mul0, f_8009f488, cpu.r[6], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
 int rt_hook_8009f724(void) { return mm_run(mm_long, f_8009f724, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
+int rt_hook_8009f9c8(void) { return mm_run(mm_into0, f_8009f9c8, cpu.r[4], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
+int rt_hook_8009fad8(void) { return mm_run(mm_into1, f_8009fad8, cpu.r[5], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
 int rt_hook_8009fbe8(void) { return mm_run(mm_sv, f_8009fbe8, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
 int rt_hook_8009fc38(void) { return mm_run(mm_ss, f_8009fc38, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
 int rt_hook_8009fc64(void) { return mm_run(mm_ss2, f_8009fc64, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
