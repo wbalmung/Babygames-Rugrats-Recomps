@@ -184,7 +184,7 @@ void config_load(void) {
     opt.internal = ini_int("video", "internal", 2);
     opt.subpixel = ini_int("video", "subpixel", 2); /* 0 off, 1 near only, 2 on (default) */
     if (opt.subpixel < 0 || opt.subpixel > 2) opt.subpixel = 2;
-    opt.renderer_row = ini_int("video", "renderer", 1);   /* 0 CPU, 1 GPU (default), 2 GPU (native): D3D11 only, 1 elsewhere */
+    opt.renderer_row = ini_int("video", "renderer", 1);   /* 0 CPU, 1 GPU (default), 2 GPU (native) */
     if (opt.renderer_row < 0 || opt.renderer_row > 2) opt.renderer_row = 1;
     opt.renderer = opt.renderer_row != 0;
     opt.late_present = ini_int("video", "overlap", 0) != 0;

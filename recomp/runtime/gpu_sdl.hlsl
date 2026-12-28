@@ -6,8 +6,10 @@
      colour draw, alpha not written) and the mask bit is written by a second draw (cf3.x = 0, alpha only), gpu_sdl.c;
    - object depth oz (R32_FLOAT) is read through a combined image sampler (oz + ozs, Load only; gpu_sdl.c binds a
      1x1 dummy while oz is the render target), the texture pack atlas through another (ta + tsl, bilinear), so every
-     fragment shader has 2 samplers (bindings 0, 1) and 2 storage buffers: native VRAM (2) and the texture pack
-     records (3, StructuredBuffer<float4> instead of D3D11's Buffer<float4>);
+     fragment shader has 2 samplers (bindings 0, 1), a storage texture (2: the native renderer's textures, texstore.h; SDL_GPU
+     has no samplers for whole numbers) and 2 storage buffers: native VRAM (3) and the texture pack records (4, StructuredBuffer<float4> instead of D3D11's Buffer<float4>);
+   - native pieces (gpu_sdl_native.h) have their own build (-D NR): vs_room, which reads the table of the texture blocks from
+     a storage buffer, and ps_n*, the pixel shaders they need, with colour and texture position in perspective;
    - anti-aliasing is supersampling (gpu_sdl.c, opt.msaa): the target is drawn at F times the scale, exactly as this
      renderer would draw scale s * F (cfg.x, rt.z, rt.w, ex.y are per drawn pixel) while vertices stay in scale-s
      units (rt.x/y = 2 / scale-s size, cf3.y = the half-pixel offset 0.5 / F); ps_res averages F x F pixels down
@@ -159,8 +161,13 @@ float4 ps_res(float4 p : SV_Position) : SV_Target0 {
 struct VI { [[vk::location(0)]] float2 p : TEXCOORD0; [[vk::location(1)]] float3 c : TEXCOORD1; [[vk::location(2)]] float2 t : TEXCOORD2;
             [[vk::location(3)]] uint4 a : TEXCOORD3; [[vk::location(4)]] float z : TEXCOORD4; [[vk::location(5)]] float zn : TEXCOORD5;
             [[vk::location(6)]] float pw : TEXCOORD6; [[vk::location(7)]] uint2 r : TEXCOORD7; };   /* pos, colour, uv, attr, z, zn, pw, rep */
-struct P { float4 p : SV_Position; [[vk::location(0)]] noperspective float3 c : COLOR0; [[vk::location(1)]] noperspective float3 tw : TEXCOORD0;
-           [[vk::location(2)]] nointerpolation uint4 a : ATTR0; [[vk::location(3)]] noperspective float zn : DEPTH1;
+#ifdef NR
+#define NP
+#else
+#define NP noperspective
+#endif
+struct P { float4 p : SV_Position; [[vk::location(0)]] NP float3 c : COLOR0; [[vk::location(1)]] NP float3 tw : TEXCOORD0;
+           [[vk::location(2)]] nointerpolation uint4 a : ATTR0; [[vk::location(3)]] NP float zn : DEPTH1;
            [[vk::location(4)]] nointerpolation uint2 r : ATTR1; };
 /* +0.5: the pixel centre of hi-res pixel X lands on software coordinate X (same coverage and attributes) */
 P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt.x - 1, 1 - (i.p.y + hp) * rt.y, i.z, 1);
@@ -170,20 +177,41 @@ P vs_main(VI i) { float hp = asfloat(cf3.y); P o; o.p = float4((i.p.x + hp) * rt
 #ifdef VS
 /* models kept on the GPU (gpu_sdl.c hw_mesh_*): x * w, y * w, w = camera z from the model's position; the GPU divides and
    clips. z / w = 64 / camera z, the same depth value as the polygons' (hw_tri: 4096 / z / 64) */
-[[vk::binding(1, 1)]] cbuffer M : register(b1, space1) { float4 mx; float4 my; float4 mw; uint4 mf; };
+[[vk::binding(1, 1)]] cbuffer M : register(b1, space1) { float4 mx; float4 my; float4 mw; uint4 mf; float4 me; };
 struct MI { [[vk::location(0)]] float3 p : TEXCOORD0; [[vk::location(1)]] float4 c : TEXCOORD1; };
 P vs_mesh(MI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
   float w = dot(mw, v), x = dot(mx, v) + hp * w, y = dot(my, v) + hp * w;
   o.p = float4(x * rt.x - w, w - y * rt.y, 64, w);
   o.c = i.c.rgb * 255.0; o.tw = float3(0, 0, 1); o.a = uint4(0, 0, mf.x, 0); o.zn = 0; o.r = uint2(0, 0); return o; }
+#ifdef NR
+/* native pieces (gpu_d3d11.c vs_room). mf: flags, tpage bits, camera units further away, 0 all / 1 only solid
+   triangles / 2 only the others (texels can be see-through; w of the table); me: the eye in the model's space, times the
+   matrix' determinant. mb: rep, rrect, place in the store (texstore.h) of each texture block, whose number is the top half of a.z */
+[[vk::binding(0, 0)]] StructuredBuffer<uint4> mb : register(t0, space0);
+struct RI { [[vk::location(0)]] float3 p : TEXCOORD0; [[vk::location(1)]] float3 c : TEXCOORD1; [[vk::location(2)]] float2 t : TEXCOORD2;
+            [[vk::location(3)]] uint4 a : TEXCOORD3; [[vk::location(4)]] float4 pl : TEXCOORD4; };
+P vs_room(RI i) { float hp = asfloat(cf3.y); float4 v = float4(i.p, 1); P o;
+  float w = dot(mw, v), x = dot(mx, v) + hp * w, y = dot(my, v) + hp * w;
+  o.p = float4(x * rt.x - w, w - y * rt.y, mf.z == 0u ? 64.0 : 64.0 * w / max(w + asfloat(mf.z), 1.0), w);
+  if (any(i.pl != 0) && dot(i.pl, me) >= 0) o.p = float4(0, 0, -1, 1);
+  if (mf.w != 0u) { bool solid = (i.a.z >> 16) != 0u ? mb[i.a.z >> 16].w != 0u : ((i.a.z | mf.x) & 4u) == 0u;
+    if (solid != (mf.w == 1u)) o.p = float4(0, 0, -1, 1); }
+  o.c = i.c; o.tw = float3(i.t, 1); o.a = uint4(i.a.x, i.a.y | mf.y, (i.a.z & 0xFFFFu) | mf.x, i.a.w); o.zn = 0; o.r = uint2(0, 0);
+  if (i.a.z >> 16) { uint4 m = mb[i.a.z >> 16]; o.r = m.xy;
+    if (m.z != 0u && (mf.y >> 8) == 0u) { o.a.x = m.z; o.a.y |= 0x10000000u; } }
+  return o; }
+#endif
 #endif
 
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] Texture2D<float> oz : register(t0, space2);
 [[vk::combinedImageSampler]] [[vk::binding(0, 2)]] SamplerState ozs : register(s0, space2);
 [[vk::combinedImageSampler]] [[vk::binding(1, 2)]] Texture2DArray<float4> ta : register(t1, space2);
 [[vk::combinedImageSampler]] [[vk::binding(1, 2)]] SamplerState tsl : register(s1, space2);
-[[vk::binding(2, 2)]] StructuredBuffer<uint> vr : register(t2, space2);
-[[vk::binding(3, 2)]] StructuredBuffer<float4> rb : register(t3, space2);
+/* native textures (texstore.h): texel u, v of a page, palette included; a = where the block is (tpage bit 28 set) */
+[[vk::binding(2, 2)]] Texture2DArray<uint> st : register(t2, space2);
+[[vk::binding(3, 2)]] StructuredBuffer<uint> vr : register(t3, space2);
+[[vk::binding(4, 2)]] StructuredBuffer<float4> rb : register(t4, space2);
+uint NT(int u, int v, uint a) { return st.Load(int4(int(a & 2047u) - 256 + u, int((a >> 11) & 2047u) - 256 + v, int(a >> 22), 0)); }
 float OZL(float2 p) { return oz.Load(int3(int2(p), 0)); }
 uint V(int x, int y) { uint i = uint(y & 511) * 1024u + uint(x & 1023); return (vr[i >> 1] >> ((i & 1u) * 16u)) & 0xFFFFu; }
 float4 C15(uint c) { return float4(float(c & 31u), float((c >> 5) & 31u), float((c >> 10) & 31u),
@@ -227,6 +255,8 @@ bool ohid(P i, float o) {
   float iz = i.p.z * 64.0, k = iz * asfloat(cfg.z);
   uint id = (i.a.z >> 16) & 0x1FFFu, oi = asuint(o) & 0x1FFFu;
   if (lowhid(iz, id, o)) return true;
+  /* a shadow on the floor under a native character, which is painted before it (gpu_d3d11.c) */
+  if (oi == 8184u && id == 0u && (i.a.z & 0x20000000u) != 0u) { float ks = iz * 24.0 / 4096.0; return ks < 0.999 && iz / (1.0 - ks) < o; }
   if (o > 0 && k < 0.999 && iz / (1.0 - k) < o && !GLD(oi, id) &&
       (SAME(oi, id) || GLX(oi, id) || ((oi & 0x1000u) != 0u && (i.a.z & 0x20000000u) != 0u) ||
        (oi != 0u && oi != 4089u && (i.a.z & 0x80000000u) != 0u))) {
@@ -274,6 +304,73 @@ float ps_owe(P i) : SV_Target0 {
 }
 float ps_oce(P i) : SV_Target0 { O t = shade(i); return 0; }
 float ps_ome(P i) : SV_Target0 { O t = shade(i); return rmark(i); }
+#if defined(NR) && !defined(VS)
+/* native pieces: colour, shifted room depth, object depth; near the camera: colour with the depth pulled nearer by nf.x
+   camera units, exact per pixel (gpu_d3d11.c ps_objc) */
+[[vk::binding(1, 3)]] cbuffer N : register(b1, space3) { float4 nf; };
+float4 ps_nmain(P i) : SV_Target0 { return ps_main(i); }
+float ps_npw(P i) : SV_Depth { return ps_pw(i); }
+float ps_nowe(P i) : SV_Target0 { return ps_owe(i); }
+/* the same for triangles without see-through texels (vs_room picks them): the depth-only ones read no texture */
+float4 ps_nomain(P i) : SV_Target0 { return ps_main(i); }
+float4 ps_nodep(P i) : SV_Target0 { return 0; }
+float ps_nopw(P i) : SV_Depth {
+  float zb = max(i.p.z - max(abs(ddx(i.p.z)), abs(ddy(i.p.z))) * ex.y / 64.0, 0.0);
+  return zb / (1.0 + 64.0 * zb * asfloat(cfg.z));
+}
+/* ordinary pieces (nat_lean): textures from the store without a pack picture, whole colours, nothing PS1-like left to do. What
+   shade() gives for these, and nothing else in it: much less work for a phone (RUGRATS_NATIVELEAN=0 = off) */
+uint LT(float2 q, uint lim, uint ca) {
+  int u = clamp(int(floor(q.x + rt.w)), int(lim & 255u), int((lim >> 16) & 255u));
+  int v = clamp(int(floor(q.y + rt.w)), int((lim >> 8) & 255u), int(lim >> 24));
+  return NT(u, v, ca);
+}
+float3 C5(uint t) { return float3(float(t & 31u), float((t >> 5) & 31u), float((t >> 10) & 31u)); }
+float4 lean(P i, bool holes) {
+  float2 q = i.tw.xy, gx = ddx(q), gy = ddy(q); float lx = dot(gx, gx), ly = dot(gy, gy);
+  float3 c = i.c; uint m = (i.a.z >> 8) & 1u;
+  if ((i.a.z & 4u) != 0u) {
+    uint t = LT(q, i.a.w, i.a.x);
+    if (holes && t == 0u) discard;
+    m |= t >> 15;
+    float3 tc = C5(t);
+    uint an = cf2.x > 1u ? min(cf2.x, uint(max(ceil(sqrt(max(lx, ly)) - 0.05), 1.0))) : 1u;
+    if (an > 1u) {
+      float2 ax = lx >= ly ? gx : gy; float3 acc = float3(0, 0, 0); float n = 0;
+      [loop] for (uint k = 0; k < an; k++) {
+        uint s = LT(q + ax * ((float(k) + 0.5) / float(an) - 0.5), i.a.w, i.a.x);
+        if (s != 0u) { acc += C5(s); n += 1; }
+      }
+      if (n > 0) tc = acc / n;
+    }
+    c *= tc * (8.0 / 128.0);
+  }
+  return float4(saturate(c / 248.0), float(m));
+}
+float4 ps_nlean(P i) : SV_Target0 { return lean(i, false); }
+float4 ps_nleanh(P i) : SV_Target0 { return lean(i, true); }
+float ps_nlpw(P i) : SV_Depth {
+  float zb = max(i.p.z - max(abs(ddx(i.p.z)), abs(ddy(i.p.z))) * ex.y / 64.0, 0.0);
+  if ((i.a.z & 4u) != 0u && LT(i.tw.xy, i.a.w, i.a.x) == 0u) discard;
+  return zb / (1.0 + 64.0 * zb * asfloat(cfg.z));
+}
+float4 ps_nldep(P i) : SV_Target0 { if ((i.a.z & 4u) != 0u && LT(i.tw.xy, i.a.w, i.a.x) == 0u) discard; return 0; }
+OT ps_nobjc(P i) {
+  O o = shade(i); OT t; t.c = OUT(o); float iz = i.p.z * 64.0, k = iz * nf.x / 4096.0;
+  t.d = k >= 0.999 ? 1.0 : min(iz / (1.0 - k) / 64.0, 1.0); return t;
+}
+OT ps_nlobjc(P i) {
+  OT t; t.c = lean(i, true); float iz = i.p.z * 64.0, k = iz * nf.x / 4096.0;
+  t.d = k >= 0.999 ? 1.0 : min(iz / (1.0 - k) / 64.0, 1.0); return t;
+}
+#endif
+
+/* SOLID (ps_nomain): only triangles without see-through texels. Without "discard" the GPU can leave out hidden pixels (phones) */
+#ifdef SOLID
+#define HOLE
+#else
+#define HOLE discard
+#endif
 
 /* one triangle texel at texel position q, exactly as the centre lookup in shade; for the anisotropic taps */
 uint TX(float2 q, uint tp, uint lim, uint ca, uint depth) {
@@ -284,7 +381,8 @@ uint TX(float2 q, uint tp, uint lim, uint ca, uint depth) {
   v = ((v & ~(twmy * 8)) | ((twoy & twmy) * 8)) & 255;
   int tpx = int(tp & 15u) * 64, tpy = int((tp >> 4) & 1u) * 256, cx = int(ca & 0xFFFFu), cy = int(ca >> 16);
   uint t;
-  if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }
+  if ((tp & 0x10000000u) != 0u) t = NT(u, v, ca);
+  else if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }
   else if (depth == 1u) { uint w = V(tpx + (u >> 1), tpy + v); t = V(cx + int((w >> ((u & 1) * 8)) & 255u), cy); }
   else t = V(tpx + u, tpy + v);
   return t;
@@ -301,7 +399,7 @@ O shade(P i) {
   int2 np = int2(uint2(i.p.xy) / cfg.x);
   uint kind = (fl >> 12) & 3u;
   if (kind == 1u) { o.c = C15(i.a.x); return o; }
-  if (kind == 2u) { o.c = C15(V(np.x, np.y)); return o; }
+  if (kind == 2u) { o.c = C15((i.a.y & 0x10000000u) != 0u ? st.Load(int4(np, 8, 0)) : V(np.x, np.y)); return o; }
   bool semi = (fl & 16u) != 0;
   int r = int(floor(i.c.r + 0.5)), g = int(floor(i.c.g + 0.5)), b = int(floor(i.c.b + 0.5));
   int d = (fl & 128u) != 0 ? DT[(np.y & 3) * 4 + (np.x & 3)] : 0;
@@ -329,7 +427,8 @@ O shade(P i) {
     int tpx = int(tp & 15u) * 64, tpy = int((tp >> 4) & 1u) * 256;
     int cx = int(i.a.x & 0xFFFFu), cy = int(i.a.x >> 16);
     uint depth = fl & 3u, t;
-    if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }
+    if ((tp & 0x10000000u) != 0u) t = NT(u, v, i.a.x);
+    else if (depth == 0u) { uint w = V(tpx + (u >> 2), tpy + v); t = V(cx + int((w >> ((u & 3) * 4)) & 15u), cy); }
     else if (depth == 1u) { uint w = V(tpx + (u >> 1), tpy + v); t = V(cx + int((w >> ((u & 1) * 8)) & 255u), cy); }
     else t = V(tpx + u, tpy + v);
     /* replacement: the texel position inside the block -> the same spot of its picture in the atlas (gpu_d3d11.c) */
@@ -340,8 +439,8 @@ O shade(P i) {
       float4 ra = rb[id * 2u], rq = rb[id * 2u + 1u];
       float2 uv = clamp(ra.xy + saturate(n) * ra.zw, ra.xy + rq.yz, ra.xy + ra.zw - rq.yz);
       rc = ta.SampleLevel(tsl, float3(uv, rq.x), 0);
-      if (rc.a < 0.5) discard;
-    } else if (t == 0u) discard;
+      if (rc.a < 0.5) HOLE;
+    } else if (t == 0u) HOLE;
     else if (an > 1u && (fl & 512u) == 0u) {
       float3 acc = float3(0, 0, 0); float n = 0;
       [loop] for (uint k = 0; k < an; k++) {
@@ -368,8 +467,8 @@ O shade(P i) {
     px = uint(r >> 3) | (uint(g >> 3) << 5) | (uint(b >> 3) << 10);
   }
   if ((fl & 256u) != 0) px |= 0x8000u;
-  if (cfg.y == 1u && semi) discard;
-  if (cfg.y == 2u && !semi) discard;
+  if (cfg.y == 1u && semi) HOLE;
+  if (cfg.y == 2u && !semi) HOLE;
   o.c = C15(px);
   if (rep) { float3 c8 = rc.rgb * 255.0; o.c.rgb = saturate(((fl & 8u) != 0 ? c8 : c8 * i.c.rgb / 128.0) / 248.0); }
   else if ((fl & 16384u) != 0 && (fl & 8u) == 0) o.c.rgb = saturate(fc / 248.0);

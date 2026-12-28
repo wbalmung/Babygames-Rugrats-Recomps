@@ -1,4 +1,4 @@
-/* Included by gpu_d3d11.c only, in place: uses its static state.
+/* Included by gpu_d3d11.c and gpu_sdl.c, in place: uses their static state. gpu_sdl.c has st_init and st_put before it.
    Native textures (native renderer; RUGRATS_NATIVETEX=0 = off, RUGRATS_NATIVETEXLOG=1 = what it does). The PS1 way to read a texel:
    page + colour depth -> a word of VRAM -> a few bits of it -> the palette's row of VRAM -> the colour. Here every texture block in use
    (mats[]: page, palette, depth, place in the page) is worked out once, palette included, into a plain texture of its own (st), and the
@@ -7,14 +7,23 @@
    comes back (blinking eyes), is there once and not sent again. Pictures the game uploads to the screen get a slice of their own (st_blit).
    Nothing here needs the GPU's copy of VRAM (vtex); it is only made when something else asks for it (hw_flush).
    st holds the PS1's 15-bit colours + bit 15 as they are (0 = see-through, bit 15 = semi-transparent), so nothing changes in the picture. */
+/* Texture packs on native models: their vertices stay on the GPU, while what a texture block shows, and so its picture, changes with
+   VRAM. So each block (page, palette, colour depth, place in the page: as tex_tag cuts them) has a number, kept in the top half of
+   the vertices' a[2], and the vertex shader looks its picture up in a table (matb), worked out before each batch. */
+#define MAT_MAX 65536
+static struct { uint32_t clut, tp, lim; uint8_t depth; } mats[MAT_MAX];   /* 0 = none */
+static uint32_t mat_val[MAT_MAX][4], mat_seen[MAT_MAX], mat_batch;
+static uint16_t mat_hash[MAT_MAX * 2];
+static int nmat = 1;
+#ifndef ST_DIM
 #define ST_DIM 1024
 #define ST_SLICES 8
+#endif
 #define ST_PAGES (ST_SLICES * 16)            /* 256 x 256 texels; each holds blocks of one size */
-static ID3D11Texture2D *st_tex; static ID3D11ShaderResourceView *st_srv;
 static struct { uint8_t w, h, used, n; } st_page[ST_PAGES];   /* block size and places in 64 texels */
 static struct { uint32_t gen, addr; uint16_t slot, live; } st_mat[MAT_MAX];   /* slot: 0 = none; live: not worked out again while gen is the same */
 #define ST_SLOTS (ST_PAGES * 16 + 1)
-static struct { uint64_t sum; uint32_t last; uint16_t x, y, slice, w, h, refs, next; } st_slot[ST_SLOTS];   /* a texture; refs: blocks that are it now */
+static struct { uint64_t sum; uint32_t last; uint16_t x, y, slice, w, h, refs, next; uint8_t solid; } st_slot[ST_SLOTS];   /* a texture; refs: blocks that are it now */
 static uint16_t st_find[4096];               /* by content: first slot, then .next */
 static int st_nslot = 1, st_npage;
 static uint32_t st_cell[16][32], st_epoch = 1;                /* writes per 32 x 32 words of VRAM */
@@ -38,6 +47,8 @@ static uint32_t st_gen(int x, int y, int w, int h) {   /* w words may pass the r
     for (int cy = y >> 5; cy <= (y + h - 1) >> 5; cy++) for (int cx = x >> 5; cx <= (x + w - 1) >> 5; cx++) g += st_cell[cy & 15][cx & 31];
     return g;
 }
+#ifdef PLAT_D3D11
+static ID3D11Texture2D *st_tex; static ID3D11ShaderResourceView *st_srv;
 static int st_init(void) {
     static int tried;
     if (tried) return st_srv != NULL;
@@ -49,6 +60,12 @@ static int st_init(void) {
     ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)st_tex, NULL, &st_srv);
     return st_srv != NULL;
 }
+/* w x h texels to x, y of a slice; pitch: texels from line to line */
+static void st_put(int slice, int x, int y, int w, int h, const uint16_t *px, int pitch) {
+    const D3D11_BOX b = { (UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1 };
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)st_tex, (UINT)slice, &b, px, (UINT)pitch * 2, 0);
+}
+#endif
 static unsigned st_bucket(uint64_t sum) { return (unsigned)(sum ^ sum >> 32) & 4095u; }
 static int st_oldest(int w, int h) {   /* the texture of this size that no block is any more, unused the longest; 0 = none */
     int o = 0;
@@ -89,8 +106,7 @@ static void st_blit(int x0, int y0, int x1, int y1) {   /* x1, y1 exclusive */
     if (y1 > 512) y1 = 512;
     for (int y = y0, e; x0 < x1 && y < y1; y = e) {   /* the lines of each half lie together (gpu_tex_row) */
         e = y < 256 && y1 > 256 ? 256 : y1;
-        const D3D11_BOX b = { (UINT)x0, (UINT)y, 0, (UINT)x1, (UINT)e, 1 };
-        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)st_tex, ST_SLICES, &b, gpu_tex_row(y) + x0, 2048, 0);
+        st_put(ST_SLICES, x0, y, x1 - x0, e - y, gpu_tex_row(y) + x0, 1024);
     }
 }
 /* block k for a draw with this drawing area: what the shaders find it by (never 0), -1 = the store is full */
@@ -130,8 +146,10 @@ static int64_t st_get(unsigned k, int dx0, int dy0, int dx1, int dy1) {
         if (o) st_again++;
         else {
             if (!(o = st_place(w, h))) return -1;
-            const D3D11_BOX b = { st_slot[o].x, st_slot[o].y, 0, (UINT)st_slot[o].x + (UINT)w, (UINT)st_slot[o].y + (UINT)h, 1 };
-            ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)st_tex, st_slot[o].slice, &b, out, (UINT)w * 2, 0);
+            st_put(st_slot[o].slice, st_slot[o].x, st_slot[o].y, w, h, out, w);
+            int solid = 1;   /* no see-through texel (0) in it */
+            for (int i = 0; i < w * h && solid; i++) solid = out[i] != 0;
+            st_slot[o].solid = (uint8_t)solid;
             st_slot[o].sum = sum; st_slot[o].next = *q; *q = (uint16_t)o;
             st_made++;
         }

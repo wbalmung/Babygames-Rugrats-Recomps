@@ -427,7 +427,7 @@ class DiscInfo:
 
 
 def two_renderers(rows, gpu):
-    """the Renderer row where there is no native one: Studio Tour, and the Linux version"""
+    """the Renderer row where there is no native one: Studio Tour"""
     return [(*r[:5], BOOL, ["CPU", gpu], "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the "
              "processor (old path).") if (r[2], r[3]) == ("video", "renderer") else r for r in rows]
 

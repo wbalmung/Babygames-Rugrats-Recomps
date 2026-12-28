@@ -126,7 +126,7 @@ def settings_h():
             sys.exit(f"settings text with a letter the Linux window's font doesn't have: {s!r}")
         return json.dumps(s)
     g, o = launcher.REPTAR_G, ["/* Made by tools/make_linux.py from launcher.py's tables. */"]
-    rows = [r for r in launcher.two_renderers(g.settings, "GPU (D3D11)") if (r[2], r[3]) not in recomplauncher_json.LINUX_HIDDEN]
+    rows = [r for r in g.settings if (r[2], r[3]) not in recomplauncher_json.LINUX_HIDDEN]
     tabs = [t for t in g.tabs if any(r[0] == t for r in rows)]
     o.append("enum { K_LIST, K_SWITCH, K_SLIDER };")
     o.append("static const char *const set_tab[] = { %s };" % ", ".join(map(q, tabs)))

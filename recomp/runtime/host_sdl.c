@@ -443,7 +443,13 @@ void hooks_level_request(int db);
 
 /* host parts of the shared rows (menu_items.h lists them) */
 static int want_fs;
+#ifdef GAME_STUDIO
 static const char *const rend_names[] = { "CPU", "GPU" };
+#define REND_ROW opt.renderer
+#else
+static const char *const rend_names[] = { "CPU", "GPU (legacy)", "GPU (native)" };
+#define REND_ROW opt.renderer_row
+#endif
 static void ap_window(void) {
 #ifndef __ANDROID__
     if (!fullscreen) { int w, h; window_size(&w, &h); SDL_SetWindowSize(win, w, h); }
@@ -454,6 +460,9 @@ static void ap_fs(void) { set_fullscreen(want_fs); opt.fullscreen = want_fs; }
 #endif
 static void ap_title(void) { update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
+#ifndef GAME_STUDIO
+static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; ap_res(); }
+#endif
 static void show_vsync(int v, char *out, int n) {
     if (!v) snprintf(out, n, "Off");
     else if (display_hz > 0) snprintf(out, n, "On (%d Hz)", display_hz);
@@ -495,15 +504,16 @@ static int item_index(const MenuItem *it) {
 }
 /* Renderer = GPU picked in a session started on the CPU renderer: there is no GPU device to switch to (made at
    start), so it is saved for the next launch and shown as "(restart)"; the CPU renderer goes on */
-static int rend_next;
+static int rend_next;   /* the row's value then */
 static void item_text(const MenuItem *it, char *o, int n) {
-    if (it->val == &opt.renderer && rend_next) { snprintf(o, n, "%s (restart)", rend_names[1]); return; }
+    if (it->val == &REND_ROW && rend_next) { snprintf(o, n, "%s (restart)", rend_names[rend_next]); return; }
     int i = item_index(it);
     if (it->show) it->show(*it->val, o, n);
     else if (it->names && i >= 0) snprintf(o, n, "%s", it->names[i]);
     else snprintf(o, n, it->fmt ? it->fmt : "%d", *it->val);
 }
 static void item_step(MenuItem *it, int dir) {
+    if (it->val == &REND_ROW && rend_next) *it->val = rend_next;   /* steps on from what is shown */
     int old = *it->val, i = item_index(it);
     if (i < 0) {   /* a value from the ini that is not in the list: snap to the next listed one */
         i = 0;
@@ -513,11 +523,10 @@ static void item_step(MenuItem *it, int dir) {
     i = ((i + dir) % it->nvals + it->nvals) % it->nvals;
     *it->val = it->vals[i];
     int saved = *it->val;   /* what goes to the ini */
-    if (it->val == &opt.renderer) {
-        if (rend_next) { rend_next = 0; *it->val = old = 0; saved = 0; }   /* back to CPU: nothing to do */
-        else if (*it->val && !gdev) {
-            rend_next = 1;
-            *it->val = old;
+    if (it->val == &REND_ROW && !gdev) {
+        rend_next = *it->val;
+        *it->val = old = 0;
+        if (rend_next) {
             say("The GPU renderer starts with the next launch");
         }
     }
@@ -1819,6 +1828,14 @@ static void on_key(const SDL_KeyboardEvent *k) {
         return;
     }
     if (c == SDLK_F9) { widescreen_toggle(); return; }
+#ifndef GAME_STUDIO
+    if (c == SDLK_F4 && !(k->mod & SDL_KMOD_ALT)) {   /* GPU (legacy) / GPU (native), not saved (Alt+F4 closes the window) */
+        opt.native_rooms = opt.renderer && !opt.native_rooms;
+        if (opt.renderer) opt.renderer_row = 1 + opt.native_rooms;
+        say(opt.renderer ? opt.native_rooms ? "Renderer: GPU (native)" : "Renderer: GPU (legacy)" : "Renderer: CPU (native needs the GPU)");
+        return;
+    }
+#endif
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
         static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
         const int n = (int)(sizeof rates / sizeof *rates);
@@ -1933,7 +1950,7 @@ void host_init(void) {
                              GPU-texture wrapping; an older system SDL (Linux builds link 3.2) would show nothing */
         rt_logf("gpu: SDL %d.%d is older than 3.4, using the CPU renderer\n", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()),
                 SDL_VERSIONNUM_MINOR(SDL_GetVersion()));
-        opt.renderer = 0;
+        opt.renderer = opt.renderer_row = opt.native_rooms = 0;
     }
     if (opt.renderer) {   /* shaders (gpu_sdl.hlsl): SPIR-V = Vulkan, DXIL = D3D12 (Windows builds). Vulkan first (SDL alone
                              would take D3D12 on Windows), then whatever SDL finds; RUGRATS_GPUDRIVER=vulkan /
@@ -1951,7 +1968,7 @@ void host_init(void) {
             rt_logf("gpu: no SDL_GPU device (%s), using the CPU renderer\n", SDL_GetError());
             if (gdev) SDL_DestroyGPUDevice(gdev);
             gdev = NULL;
-            opt.renderer = 0;
+            opt.renderer = opt.renderer_row = opt.native_rooms = 0;
         }
     }
 #endif
@@ -2329,7 +2346,7 @@ int main(int argc, char **argv) {
         test_paced = getenv("RUGRATS_PACED") != NULL;
     }
 #ifndef PLAT_SDLGPU
-    if (opt.renderer) { rt_logf("gpu: this build has no GPU renderer, using the CPU renderer (build.py --sdlgpu)\n"); opt.renderer = 0; }
+    if (opt.renderer) { rt_logf("gpu: this build has no GPU renderer, using the CPU renderer (build.py --sdlgpu)\n"); opt.renderer = opt.renderer_row = opt.native_rooms = 0; }
 #endif
     if (argc > 1) snprintf(opt.disc, sizeof opt.disc, "%s", argv[1]);
 #ifdef __ANDROID__

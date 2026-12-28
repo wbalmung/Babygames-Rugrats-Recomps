@@ -130,7 +130,7 @@ def linux_text():
     m["prepare"]["done"][0] = GAME + "/rugrats"
     m["system"] = {"linux": {"glibc": "2.31", "graphics": {"vulkan": "1.0"}}}
     hidden = {f"{s}_{k}" for s, k in LINUX_HIDDEN}
-    m["settings"] = [s for s in settings(launcher.two_renderers(launcher.REPTAR_G.settings, "GPU (D3D11)")) if s["id"] not in hidden]
+    m["settings"] = [s for s in settings(launcher.REPTAR_G.settings) if s["id"] not in hidden]
     return linux_words(text(m))
 
 
