@@ -3448,6 +3448,7 @@ void f_8002407c(void);
 /* gte.c project.h: these three without the GTE (native renderer) */
 int gte_native_on(void);
 void gte_project_list(void); void gte_project_shadow(void); void gte_project_sprites(void); void gte_project_water(void);
+void gte_project_bits(void); void gte_project_trail(void);
 int rt_hook_8002407c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
@@ -4989,6 +4990,15 @@ int rt_hook_8008a954(void) {
     in = 0; gte_dcls = prev;
     return 1;
 }
+/* Pieces of a broken object (the "?" boxes) and the lines of the developers' debug views: the same, in the native renderer only */
+static int bits_draw(void (*fn)(void)) {
+    if (!gte_native_on() || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
+    const int prev = gte_dcls;
+    gte_dcls = DCLS_OBJ; fn(); gte_dcls = prev;
+    return 1;
+}
+int rt_hook_80034a98(void) { return bits_draw(gte_project_bits); }
+int rt_hook_8006ccd4(void) { return bits_draw(gte_project_trail); }
 static int obj_draw(void (*fn)(void), int *in, int cls) {   /* object draw + smoothed characters (cs_*) */
     if (*in) return 0;
     const int k = cs_n ? cs_draw_on(cpu.r[4]) : -1;
