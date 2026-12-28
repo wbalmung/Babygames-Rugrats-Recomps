@@ -3892,14 +3892,13 @@ void movie_drop(int x0, int y0, int x1, int y1);   /* movie.h */
 int movie_strip(int x, int y, int w, int h);
 static int xfer_movie; /* a strip of a movie frame the decoder shows itself: not stored */
 #include "teximg.h"
-static void exec_fill(uint32_t *f) {
-    uint16_t c = rgb15(f[0] & 255, (f[0] >> 8) & 255, (f[0] >> 16) & 255, 0, 0, 0);
-    int x = f[1] & 0x3F0, y = (f[1] >> 16) & 0x1FF;
-    int w = ((f[2] & 0x3FF) + 15) & ~15, h = (f[2] >> 16) & 0x1FF;
+static void fill_area(uint32_t col, int x, int y, int w, int h) {
+    uint16_t c = rgb15(col & 255, (col >> 8) & 255, (col >> 16) & 255, 0, 0, 0);
+    x &= 0x3F0; w = (w + 15) & ~15;
     if (w >= 256 && h >= 200) { /* the frame's background clear: gap colour while looking over the walls (hooks.c) */
         uint32_t hooks_gap_fill(uint32_t col);
-        const uint32_t nc = hooks_gap_fill(f[0] & 0xFFFFFF);
-        if (nc != (f[0] & 0xFFFFFF)) c = rgb15(nc & 255, (nc >> 8) & 255, (nc >> 16) & 255, 0, 0, 0);
+        const uint32_t nc = hooks_gap_fill(col & 0xFFFFFF);
+        if (nc != (col & 0xFFFFFF)) c = rgb15(nc & 255, (nc >> 8) & 255, (nc >> 16) & 255, 0, 0, 0);
     }
     movie_drop(x, y, x + w - 1, y + h - 1);
     if (y + h > TX_Y) tx_leave();
@@ -3927,6 +3926,9 @@ static void exec_fill(uint32_t *f) {
         hq_push(&q);
     }
 }
+
+static void exec_fill(const uint32_t *f) { fill_area(f[0], (int)(f[1] & 0x3FF), (int)(f[1] >> 16 & 0x1FF), (int)(f[2] & 0x3FF), (int)(f[2] >> 16 & 0x1FF)); }
+#include "layerenv.h"
 
 static void exec_copy(uint32_t *f) {
     gpu_hr_sync();

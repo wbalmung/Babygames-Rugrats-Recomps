@@ -414,6 +414,8 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   (`RUGRATS_EXACTSPRITE=0` = old).
   The images the game loads are copied straight from its memory into a sheet of our own instead of the PS1's video memory
   (`runtime/teximg.h`; `RUGRATS_NATIVEIMG=0` = old, `RUGRATS_NATIVEIMGLOG=1`), which is only brought up to date when something needs it.
+  How each layer is drawn (area, offset, clear) is read from the game's own structure (`runtime/layerenv.h`;
+  `RUGRATS_NATIVEENV=0` = from the PS1 commands, `2` = compare).
   Textures are worked out once, palette included, into a texture array of our own (`runtime/texstore.h`; `RUGRATS_NATIVETEX=0` = read them
   from the copy of the PS1's video memory, `RUGRATS_NATIVETEXLOG=1`), again only when the game changes them; that copy is only sent to the GPU
   for what shows video memory itself (movies) or was just drawn. Texture packs work on all of it. At the camera the game's own rules decide which faces of a prop are left out

@@ -237,11 +237,12 @@ int gpu_world_frame = 1;
 uint32_t gpu_frame_tok;   /* +1 per frame (layer 4 env): the side bars are painted once per frame (gpu.c sq_set) */
 enum { RAM = 0x1FFFFF };
 static const uint32_t layer_env[2][GAME_LAYERS] = GAME_LAYER_ENV;   /* game.h */
-static void layer_note(uint32_t addr, int n) {
-    if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][GAME_LAYERS - 1]) return;
+int gpu_layer_env(uint32_t pkt, int n);   /* layerenv.h */
+static int layer_note(uint32_t addr, int n) {
+    if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][GAME_LAYERS - 1]) return 0;
     uint32_t w0;
     memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4);
-    if ((w0 >> 24) != 0xE3) return;
+    if ((w0 >> 24) != 0xE3) return 0;
     for (int b = 0; b < 2; b++)
         for (int k = 0; k < GAME_LAYERS; k++)
             if (layer_env[b][k] == addr) {
@@ -252,8 +253,9 @@ static void layer_note(uint32_t addr, int n) {
                     if (lg) rt_logf("layer frame: %u world points\n", gte_world_n);
                     gpu_world_frame = gte_world_n >= 64; gte_world_n = 0; gpu_frame_tok++;
                 }
-                return;
+                return gpu_layer_env(addr, n);
             }
+    return 0;
 }
 static int layerlog_on(void) {
     static int a = -1, b;
@@ -305,10 +307,10 @@ static void dma_run(int ch) {
             memcpy(&hdr, ram + addr, 4);
             int n = hdr >> 24;
             { extern int gpu_cmdlog; if (gpu_cmdlog && n) rt_logf("pkt %06x\n", addr); }
-            layer_note(addr, n);
+            const int taken = layer_note(addr, n);
             if (n && layerlog_on()) { uint32_t w0, w1; memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4); memcpy(&w1, ram + ((addr + 8) & 0x7FFFFC), 4);
                 rt_logf("layer %d pkt %06x n %d cmd %08x v %d,%d\n", gpu_layer, addr, n, w0, (int16_t)(w1 & 0xFFFF), (int16_t)(w1 >> 16)); }
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n && !taken; i++) {
                 uint32_t w;
                 memcpy(&w, ram + ((addr + 4 + i * 4) & 0x7FFFFC), 4);
                 gpu_src_addr = (addr + 4 + i * 4) & 0x7FFFFC;
