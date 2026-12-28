@@ -88,6 +88,7 @@ HOOKS = {
     0x8009fbe8: "rotate a short vector to a long one (plain arithmetic, matmath.h)",
     0x8009fc38: "rotate a short vector (plain arithmetic, matmath.h)",
     0x8009fc64: "rotate a short vector, matrix already set (plain arithmetic, matmath.h)",
+    0x8009db08: "LoadImage: the image is taken from game memory (native renderer: teximg.h)",
     0x8009f9c8: "matrix x matrix into the first (plain arithmetic, matmath.h)",
     0x8009fad8: "matrix x matrix into the second (plain arithmetic, matmath.h)",
     0x800239e8: "which way a triangle faces (native renderer: project.h)",

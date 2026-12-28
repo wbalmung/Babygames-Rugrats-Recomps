@@ -29,6 +29,7 @@
 
 void rt_logf(const char *fmt, ...);
 extern uint16_t vram[512 * 1024];
+const uint16_t *gpu_tex_row(int y); void gpu_tx_sync(void);   /* teximg.h */
 
 static const char hw_src[] =
     /* MS = the MSAA build of every shader here (ms_init). The single-sample build must stay token for token what
@@ -1920,6 +1921,7 @@ void hw_flush(void) {
     if (!S || !nverts) { oc_nb = oc_nv = 0; return; }
     gt_begin();
     mat_update();
+    if (vr_need) gpu_tx_sync();
     if (vr_need && dirty_y0 <= dirty_y1) {
         D3D11_BOX box = { 0, (UINT)dirty_y0, 0, 1024, (UINT)dirty_y1 + 1, 1 };
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)vtex, 0, &box, vram + dirty_y0 * 1024, 2048, 0);
@@ -2399,6 +2401,7 @@ const uint16_t *hw_readback(void) {
 int hw_read_native(int x0, int y0, int x1, int y1, uint16_t *out) {
     if (!S || x0 > x1 || y0 > y1) return 0;
     if (y1 >= TH) {   /* never only here: as it is */
+        gpu_tx_sync();
         for (int y = y0 > TH ? y0 : TH; y <= y1; y++) for (int x = x0; x <= x1; x++) out[y * 1024 + x] = vram[y * 1024 + x];
         if (y0 >= TH) return 1;
         y1 = TH - 1;

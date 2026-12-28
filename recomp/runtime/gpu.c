@@ -457,6 +457,7 @@ static ALIGN64 struct { uint32_t val, m; int32_t fx, fy; float iz, p[3]; } subpx
 static float tag_iz_in = -1.0f, tag_iz_out = -1.0f;
 void subpx_tag_z(float iz) { tag_iz_in = iz; }
 float subpx_tag_zout(void) { return tag_iz_out; }
+void gpu_tx_sync(void);   /* teximg.h */
 uint32_t gpu_src_addr = 0xFFFFFFFF;   /* RAM address of the word being sent to GP0 (0xFFFFFFFF: CPU port write) */
 static uint32_t gfa[16];              /* source address of each word in g.fifo */
 uint8_t tag_pg[2048];
@@ -1700,6 +1701,7 @@ int gpu_scale(void) { return hr.buf ? hr.s : hw_s ? hw_s : 1; }
 int gpu_hw_on(void) { return hw_s != 0; }
 int gpu_read_rgb32(int x, int y, int w, int h, uint32_t *out) { return hw_s && hw_read_rgb32(x, y, w, h, out); }
 const uint16_t *gpu_vram_hr(void) {
+    gpu_tx_sync();
     if (hw_s) { const uint16_t *p = hw_readback(); if (p) return p; }
     gpu_hr_sync();
     return hr.buf ? hr.buf : vram;
@@ -2226,6 +2228,7 @@ static void nl_refresh(int x0, int y0, int x1, int y1) {
 }
 /* everything native VRAM is missing (save states, renderer/scale changes) */
 void gpu_native_sync(void) {
+    gpu_tx_sync();
     if (hw_s && nl_any) nl_refresh(0, 0, 1023, 511);
     if (hw_s) { memset(nl_map, 0, sizeof nl_map); nl_any = 0; }
 }
@@ -2635,6 +2638,7 @@ static void tri(Vtx a, Vtx b, Vtx c, int textured, int gouraud, int semi_on, int
         if (textured) nl_tex(tpx, tpy, depth, u0, v0, u1, v1, clutx, cluty);
         St pc[HOT_MAX];
         int n = x1 - x0 > 1023 || y1 - y0 > 511 ? 0 : nat_pieces(&st, x0, y0, x1, y1, pc);
+        if (textured && (n || native_mode() == 0)) gpu_tx_sync();
         if (native_mode() == 0) {
             hw_guard(st.dx1, st.dy1, st.dx2, st.dy2);
             tri_t(&st, &nat, 0, 1, a, b, c, textured, gouraud, semi_on, raw, clutx, cluty, tpx, tpy, depth);
@@ -2802,6 +2806,7 @@ static void rect(int x0, int y0, int w, int h, int r, int gg, int b, int texture
         if (textured) nl_tex(st.tpx, st.tpy, st.tdepth, u0, v0, (u0 + w - 1) & 255, (v0 + h - 1) & 255, clutx, cluty);
         St pc[HOT_MAX];
         int n = nat_pieces(&st, x0, y0, x0 + w - 1, y0 + h - 1, pc);
+        if (textured && (n || native_mode() == 0)) gpu_tx_sync();
         if (native_mode() == 0) {
             hw_guard(st.dx1, st.dy1, st.dx2, st.dy2);
             rect_t(&st, &nat, 0, 1, x0, y0, w, h, r, gg, b, textured, semi_on, raw, u0, v0, clutx, cluty);
@@ -3886,6 +3891,7 @@ static void exec_rect(uint32_t *f) {
 void movie_drop(int x0, int y0, int x1, int y1);   /* movie.h */
 int movie_strip(int x, int y, int w, int h);
 static int xfer_movie; /* a strip of a movie frame the decoder shows itself: not stored */
+#include "teximg.h"
 static void exec_fill(uint32_t *f) {
     uint16_t c = rgb15(f[0] & 255, (f[0] >> 8) & 255, (f[0] >> 16) & 255, 0, 0, 0);
     int x = f[1] & 0x3F0, y = (f[1] >> 16) & 0x1FF;
@@ -3896,6 +3902,7 @@ static void exec_fill(uint32_t *f) {
         if (nc != (f[0] & 0xFFFFFF)) c = rgb15(nc & 255, (nc >> 8) & 255, (nc >> 16) & 255, 0, 0, 0);
     }
     movie_drop(x, y, x + w - 1, y + h - 1);
+    if (y + h > TX_Y) tx_leave();
     if (hw_s) hw_guard(x, y, x + w - 1, y + h - 1);
     /* native renderer: the picture's clear happens on the GPU only, but for the spots whose native copy is kept (hot_r) */
     const int gpu_only = w >= 256 && h >= 200 && x + w <= 1024 && y + h <= hw_target_h() && gpu_pic_on() && native_mode() == 2;
@@ -3923,6 +3930,7 @@ static void exec_fill(uint32_t *f) {
 
 static void exec_copy(uint32_t *f) {
     gpu_hr_sync();
+    tx_leave();
     int sx = f[1] & 1023, sy = (f[1] >> 16) & 511, dx = f[2] & 1023, dy = (f[2] >> 16) & 511;
     int w = ((f[3] - 1) & 1023) + 1, h = (((f[3] >> 16) - 1) & 511) + 1;
     if (dx + w > 1024 || dy + h > 512) late_dirty = 1; else late_touch(dx, dy, dx + w - 1, dy + h - 1);
@@ -4021,7 +4029,8 @@ static void exec(uint32_t *f, int n) {
                 if (fl && g.xh >= 200) rt_logf("upload vbl %u x %d w %d disp %d cyc %u\n", hooks_frame(), g.xx, g.xw, g.disp_x, (unsigned)cpu.cycles);
             }
             xfer_movie = movie_strip(g.xx, g.xy, g.xw, g.xh);
-            if (xfer_movie) break;
+            if (xfer_movie || tx_take()) break;
+            if (g.xy + g.xh > TX_Y) tx_leave();
             movie_drop(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1);
             gpu_hr_sync(); /* CPU->VRAM upload follows */
             if (hw_s) hw_guard(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1);
@@ -4033,6 +4042,7 @@ static void exec(uint32_t *f, int n) {
             g.xw = ((f[2] - 1) & 1023) + 1; g.xh = (((f[2] >> 16) - 1) & 511) + 1;
             g.xcx = g.xcy = 0;
             g.xfer = 2;
+            gpu_tx_sync();
             nl_read(g.xx, g.xy, g.xx + g.xw - 1, g.xy + g.xh - 1, 3);
         }
         break;
@@ -4043,6 +4053,10 @@ static int xfer_new;   /* this upload changed a pixel: the eye pictures (8007530
 static void xfer_pixel_in(uint16_t p) {
     if (xfer_movie) {
         if (++g.xcx >= g.xw) { g.xcx = 0; if (++g.xcy >= g.xh) g.xfer = xfer_movie = 0; }
+        return;
+    }
+    if (tx_own) {
+        if (++g.xcx >= g.xw) { g.xcx = 0; if (++g.xcy >= g.xh) { g.xfer = 0; tx_done(); } }
         return;
     }
     int x = (g.xx + g.xcx) & 1023, y = (g.xy + g.xcy) & 511;
@@ -4076,10 +4090,11 @@ static void xfer_pixel_in(uint16_t p) {
 
 /* "Let There Be Light" Fixes, furniture part (hooks.c): read / rewrite one native VRAM pixel. gpu_px_put is only for the moment an upload has just
    been written (night_upload, before the upload's own hi-res / GPU marking); it also updates the CPU shadow. */
-uint16_t gpu_px_get(int x, int y) { return vram[(y & 511) * 1024 + (x & 1023)]; }
+uint16_t gpu_px_get(int x, int y) { return gpu_tex_row(y)[x & 1023]; }
 void gpu_px_put(int x, int y, uint16_t p) {
     x &= 1023; y &= 511;
-    vram[y * 1024 + x] = p;
+    if (tx_live && y >= TX_Y) { tx_sheet[(y - TX_Y) * 1024 + x] = p; tx_dirty(y, y); }
+    else vram[y * 1024 + x] = p;
     if (hr.buf) {
         int s = hr.s;
         for (int j = 0; j < s; j++)
@@ -4281,7 +4296,7 @@ void gpu_vblank(void) {
 }
 
 /* a 24-bit picture is about to be read from vram[]: what only the GPU has of it (the native renderer's clears) first */
-void gpu_native_part(int x, int y, int w, int h) { if (x + w <= 1024 && y + h <= 512) nl_read(x, y, x + w - 1, y + h - 1, 3); }
+void gpu_native_part(int x, int y, int w, int h) { gpu_tx_sync(); if (x + w <= 1024 && y + h <= 512) nl_read(x, y, x + w - 1, y + h - 1, 3); }
 
 /* display info for the host */
 void gpu_display(int *x, int *y, int *w, int *h, int *is24, int *off) {
@@ -4316,6 +4331,7 @@ void gpu_state(StateIO *s) {
     ST(s, g.polyline); ST(s, g.gpuread);
     ST_N(s, "vram", vram, sizeof vram);
     if (!st_loading(s)) return;
+    tx_drop();
     dl_reset();
     /* the hi-res picture is not saved: start it again as a copy of the restored native VRAM */
     late_mark = -1;

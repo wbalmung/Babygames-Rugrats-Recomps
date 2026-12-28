@@ -58,7 +58,7 @@
 #include "savestate.h"
 #include "plat.h"
 
-extern uint16_t vram[512 * 1024];
+const uint16_t *gpu_tex_row(int y);   /* teximg.h: the texture words of a line */
 
 /* ---- hashing: part of the pack format ---- */
 #define FNV0 0xCBF29CE484222325ull
@@ -69,12 +69,12 @@ static uint64_t fnv(uint64_t h, const uint8_t *p, size_t n) {
 static uint64_t hash_rect(int x, int y, int w, int h) {
     uint8_t d[4] = { (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8) };
     uint64_t k = fnv(FNV0, d, 4);
-    for (int r = 0; r < h; r++) k = fnv(k, (const uint8_t *)(vram + (y + r) * 1024 + x), (size_t)w * 2);
+    for (int r = 0; r < h; r++) k = fnv(k, (const uint8_t *)(gpu_tex_row(y + r) + x), (size_t)w * 2);
     return k;
 }
 static uint64_t hash_clut(int cx, int cy, int n) {
     uint64_t k = FNV0;
-    for (int i = 0; i < n; i++) { uint16_t c = vram[(cy & 511) * 1024 + ((cx + i) & 1023)]; k = fnv(k, (const uint8_t *)&c, 2); }
+    for (int i = 0; i < n; i++) { uint16_t c = gpu_tex_row(cy)[(cx + i) & 1023]; k = fnv(k, (const uint8_t *)&c, 2); }
     return k;
 }
 
@@ -584,9 +584,9 @@ static void dump(int bx, int by, int bw, int bh, uint64_t hash, int depth, int c
     if (!b) return;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            uint16_t word = vram[(by + y) * 1024 + bx + x / k], t;
-            if (depth == 0) t = vram[(cy & 511) * 1024 + ((cx + ((word >> ((x & 3) * 4)) & 15)) & 1023)];
-            else if (depth == 1) t = vram[(cy & 511) * 1024 + ((cx + ((word >> ((x & 1) * 8)) & 255)) & 1023)];
+            uint16_t word = gpu_tex_row(by + y)[bx + x / k], t;
+            if (depth == 0) t = gpu_tex_row(cy)[(cx + ((word >> ((x & 3) * 4)) & 15)) & 1023];
+            else if (depth == 1) t = gpu_tex_row(cy)[(cx + ((word >> ((x & 1) * 8)) & 255)) & 1023];
             else t = word;
             uint8_t *p = b + ((size_t)y * w + x) * 4;
             p[0] = (uint8_t)(((t >> 10) & 31) * 8); p[1] = (uint8_t)(((t >> 5) & 31) * 8); p[2] = (uint8_t)((t & 31) * 8);

@@ -65,16 +65,24 @@ static int64_t st_get(unsigned k, int dx0, int dy0, int dx1, int dy1) {
     const int bu = (int)(lim & 255), bv = (int)(lim >> 8 & 255), w = (int)(lim >> 16 & 255) - bu + 1, h = (int)(lim >> 24) - bv + 1;
     const int per = d == 0 ? 4 : d == 1 ? 2 : 1, px = (int)(mats[k].tp & 15) * 64 + bu / per, py = (int)(mats[k].tp >> 4 & 1) * 256 + bv;
     const int ww = w / per, cx = (int)(mats[k].clut & 0xFFFF), cy = (int)(mats[k].clut >> 16) & 511, nc = d == 0 ? 16 : d == 1 ? 256 : 0;
-    if (px <= dx1 && px + ww > dx0 && py <= dy1 && py + h > dy0) return 0;   /* being drawn right now */
-    if (px + ww > 1024 && px + ww - 1024 > dx0 && py <= dy1 && py + h > dy0) return 0;
-    const uint32_t g = st_gen(px, py, ww, h) + (nc ? st_gen(cx, cy, nc, 1) : 0);
+    const int drawn = (px <= dx1 && px + ww > dx0 && py <= dy1 && py + h > dy0) || (px + ww > 1024 && px + ww - 1024 > dx0 && py <= dy1 && py + h > dy0);
+    int flat = 0;
+    if (drawn) {   /* its texels are being drawn right now. With a palette of a single colour they don't matter: the game's mark for "no texture"
+                      (page 0, palette 1008, 511: all green), e.g. the walls of the cut level Be Bad) */
+        if (!nc || (cx <= dx1 && cx + nc > dx0 && cy <= dy1 && cy >= dy0) || cx + nc > 1024) return 0;
+        const uint16_t *pal = gpu_tex_row(cy) + cx;
+        for (int i = 1; i < nc; i++) if (pal[i] != pal[0]) return 0;
+        flat = 1;
+    }
+    const uint32_t g = flat ? st_gen(cx, cy, nc, 1) ^ 1u << 31 : st_gen(px, py, ww, h) + (nc ? st_gen(cx, cy, nc, 1) : 0);
     if (st_mat[k].have && st_mat[k].gen == g) return st_mat[k].addr;
     static uint16_t out[256 * 256];
     uint64_t sum = 1469598103934665603ull;
     for (int y = 0; y < h; y++) {
-        const uint16_t *row = vram + (size_t)((py + y) & 511) * 1024, *pal = vram + (size_t)cy * 1024;
+        const uint16_t *row = gpu_tex_row(py + y), *pal = gpu_tex_row(cy);
         uint16_t *o = out + (size_t)y * (size_t)w;
-        if (d == 0) for (int x = 0; x < w; x++) o[x] = pal[(cx + (row[(px + (x >> 2)) & 1023] >> ((x & 3) * 4) & 15)) & 1023];
+        if (flat) for (int x = 0; x < w; x++) o[x] = pal[cx];
+        else if (d == 0) for (int x = 0; x < w; x++) o[x] = pal[(cx + (row[(px + (x >> 2)) & 1023] >> ((x & 3) * 4) & 15)) & 1023];
         else if (d == 1) for (int x = 0; x < w; x++) o[x] = pal[(cx + (row[(px + (x >> 1)) & 1023] >> ((x & 1) * 8) & 255)) & 1023];
         else for (int x = 0; x < w; x++) o[x] = row[(px + x) & 1023];
         for (int x = 0; x < w; x += 4) { uint64_t q; memcpy(&q, o + x, 8); sum = (sum ^ q) * 1099511628211ull; sum ^= sum >> 29; }
