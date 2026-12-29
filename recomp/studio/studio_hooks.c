@@ -699,6 +699,56 @@ static void tt_again(uint32_t node, uint32_t obj) {
         mem_w32(gp + TXT_N, n + 1); mem_w32(gp + TXT_USED, used + tt[i].len);
     }
 }
+/* Animals walk the way they face. 8006b968 turns the speed (+0x178; a pig: 2) by the facing (+0x24) and keeps whole
+   numbers (+0x16c, x y z), so a slow animal's direction is one of 8: up to 45 degrees beside the way its body points,
+   for as long as it walks. The PS1 game does the same. What moves it (800537cc) and what looks for walls ahead
+   (8005d5b8) only take the direction out of that vector, so those two get it 256 times as long; +0x16c itself is put
+   back, and one that something changed on the way (a slide along a wall) is left alone. Only callback 8006d198 by way
+   of 80050b6c (ra 80050bd8): not karts, boats or the player. RUGRATS_ANIMALDIR=0 = the game's own. */
+static struct { uint32_t obj; uint32_t whole[3], fine[3]; } ad;
+void f_800669b8(void);
+void f_8006b968(void);
+void f_800537cc(void);
+void f_8005d5b8(void);
+int rt_hook_8006b968(void) {
+    static int in, on = -1;
+    if (in) return 0;
+    if (on < 0) { const char *e = getenv("RUGRATS_ANIMALDIR"); on = e ? atoi(e) != 0 : 1; }
+    const uint32_t obj = cpu.r[4];
+    ad.obj = 0;
+    if (!on || cpu.r[31] != 0x80050bd8u || mem_r32(obj + 0x40) != 0x8006d198u) return 0;
+    in = 1; f_8006b968(); in = 0;
+    const int32_t speed = (int32_t)mem_r32(obj + 0x178);
+    if (!speed || abs(speed) > 0x1000) return 1;
+    uint32_t save[32], old[3];
+    const __typeof__(cpu.cycles) cyc = cpu.cycles;
+    const uint32_t hi = cpu.hi, lo = cpu.lo;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[29] -= 0x40;
+    const uint32_t v = cpu.r[29] + 0x20;   /* below the stack: put back too, so memory stays as the game leaves it */
+    for (int i = 0; i < 3; i++) { old[i] = mem_r32(v + 4 * i); ad.whole[i] = mem_r32(obj + 0x16c + 4 * i); }
+    mem_w32(v, 0); mem_w32(v + 4, 0); mem_w32(v + 8, (uint32_t)(speed * 256));
+    cpu.r[4] = obj + 0x24; cpu.r[5] = v;
+    f_800669b8();
+    for (int i = 0; i < 3; i++) { ad.fine[i] = mem_r32(v + 4 * i); mem_w32(v + 4 * i, old[i]); }
+    memcpy(cpu.r, save, sizeof save);
+    cpu.hi = hi; cpu.lo = lo; cpu.cycles = cyc;
+    ad.obj = obj;
+    return 1;
+}
+static int ad_run(void (*f)(void), int *in) {
+    const uint32_t obj = cpu.r[4];
+    if (*in || !ad.obj || obj != ad.obj) return 0;
+    for (int i = 0; i < 3; i++) if (mem_r32(obj + 0x16c + 4 * i) != ad.whole[i]) return 0;
+    for (int i = 0; i < 3; i++) mem_w32(obj + 0x16c + 4 * i, ad.fine[i]);
+    *in = 1; f(); *in = 0;
+    int same = 1;
+    for (int i = 0; i < 3; i++) same &= mem_r32(obj + 0x16c + 4 * i) == ad.fine[i];
+    if (same) for (int i = 0; i < 3; i++) mem_w32(obj + 0x16c + 4 * i, ad.whole[i]);
+    return 1;
+}
+int rt_hook_8005d5b8(void) { static int in; return ad_run(f_8005d5b8, &in); }
+int rt_hook_800537cc(void) { static int in; return ad_run(f_800537cc, &in); }
 void f_80066454(void);
 void f_80066420(void);
 static void timer_pass(void) {

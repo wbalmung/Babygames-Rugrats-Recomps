@@ -44,6 +44,9 @@ HOOKS = {
     0x800936b8: "shooter update (obj+0x40, stages 38 / 40 / 41 / 53): PS1 steps of 10 ticks, crosshair drawn eased",
     0x8008d804: "body list (gp+0x808; the golf ball): PS1 steps of 10 ticks at high fps, positions drawn eased",
     0x8008d374: "one body's step (from 8008d804): notes its position before and after, for the easing",
+    0x8006b968: "animal's speed by its facing (whole numbers): notes the exact direction (Animals walk the way they face)",
+    0x8005d5b8: "animal's wall probe: exact direction",
+    0x800537cc: "animal's step: exact direction",
     0x8005d74c: "player collision probe (Reptar 80064a34): looks at least the PS1's 10 ticks ahead",
     # studio_opts.c
     0x8001f428: "depth of a model / part: First Person Camera (player's own draw 80032554)",
