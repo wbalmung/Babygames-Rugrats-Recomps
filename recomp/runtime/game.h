@@ -34,7 +34,8 @@
 #define GAME_RESUME_PC 0x8001ceb4u
 /* nativemesh.h: the ordering table, return addresses of the room draw's and the bones' calls, how much further the draw parameters
    from +0x10 on lie, the vertex count in a model, and the depths past which the game draws no room face / object face */
-#define GAME_OT 0x800CE238u
+#define GAME_OT 0x800CE238u     /* ordering table: first, last packet of each of 2048 buckets; 0x100 before it a bit per used one */
+#define GAME_PKT 0x800DE3B0u    /* packet memory: next free, start, limit */
 #define GAME_ROOM_RA 0x800339A0u
 #define GAME_BONE_RA 0x80032348u
 #define GAME_ICON_RA 0x80094f3cu   /* HUD and menu icons */

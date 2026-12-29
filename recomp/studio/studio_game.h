@@ -35,6 +35,7 @@
    parameters (0x800E1D90) before +0x10, and a texture offset table at +0x60: rooms 0x800E23C0, a pointer each; objects 16 bytes each,
    the pointer at +8. A face whose page has GAME_TEXMOVE set gives its entry instead of a palette */
 #define GAME_OT 0x800D1C18u
+#define GAME_PKT 0x800E1D90u
 #define GAME_ROOM_RA 0x80034AC8u
 #define GAME_BONE_RA 0x80032ACCu
 #define GAME_ICON_RA 1u   /* not found yet */

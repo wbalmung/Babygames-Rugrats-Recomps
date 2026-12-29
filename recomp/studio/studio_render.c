@@ -81,25 +81,72 @@ static void near_count(int lens, int kept) { (void)lens; (void)kept; }   /* no o
 /* Loose polygons (Reptar hooks.c loose_link): sprites, shadows and particles the game links itself are made native ones where their
    corners are known in camera space, so walls and objects hide them. RUGRATS_NATIVELOOSE=0 = off, RUGRATS_NATIVELOOSELOG=1 = who links what */
 static int native_on(void) { return opt.native_rooms && opt.depthfix && gpu_hw_on() && hw_room_on(); }
+/* The golf arrows (8007ab58; the menus' orange ones too, those are at the lens: 0 = left as they were). The far ones reach into the wall
+   behind the green and the game shows them all the same, so each is moved along the lines of sight, to the same place on the screen,
+   to a quarter of its way behind the nearest arrow: behind the club and in front of the wall */
+static int in_arrow;
+int subpx_point(uint32_t addr, uint32_t val, double p[3]);
+static int arrow_poly(uint32_t p, uint32_t op) {
+    static double lo = 1e9, last = 1e9; static uint32_t frame;
+    double P[4][3], z = 1e9;
+    if ((op & 0x2c) != 0x2c || op & 0x10) return 0;
+    for (uint32_t k = 0; k < 4; k++) {
+        if (!subpx_point(p + 8 + 8 * k, mem_r32(p + 8 + 8 * k), P[k])) return 0;
+        if (P[k][2] < z) z = P[k][2];
+    }
+    if (z < 65) return 0;
+    if (frame != present_count) { frame = present_count; last = lo; lo = 1e9; }
+    if (z < lo) lo = z;
+    const double z0 = last < lo ? last : lo, f = (z0 + (z - z0) / 4) / z;
+    for (int k = 0; k < 4; k++) for (int j = 0; j < 3; j++) P[k][j] *= f;
+    return gpu_loose_poly(p, P, 0.5f);
+}
 static void loose_link(void) {
     static int on = -1, lg;
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVELOOSE"); on = e ? atoi(e) != 0 : 1; lg = getenv("RUGRATS_NATIVELOOSELOG") != NULL; }
     if (!on || !native_on()) return;
     const uint32_t p = cpu.r[5], op = mem_r32(p + 4) >> 24;
-    if (op < 0x20 || op > 0x3f) { if (lg && present_count % 100 == 0) rt_logf("loose other: code %02x ra %08x class %d\n", op, cpu.r[31], gte_dcls); return; }
-    const int done = gpu_loose_poly(p, NULL, gte_dcls == DCLS_OBJ ? 0 : -1);
+    if (op < 0x20 || op > 0x3f) { if (gte_dcls == DCLS_NONE && gpu_pic_put(p)) return; if (lg && present_count % 100 == 0) rt_logf("loose other: code %02x ra %08x class %d\n", op, cpu.r[31], gte_dcls); return; }
+    int done;
+    if (cpu.r[31] == 0x80035890u || cpu.r[31] == 0x80035ff8u) {   /* shadows (800351e4, 80035bc8): corners copied by halves, still at 0x1F800000 */
+        double r[9], t[3], P[4][3];
+        gte_cam(r, t);
+        for (uint32_t k = 0; k < 4; k++) for (int j = 0; j < 3; j++)
+            P[k][j] = (r[3 * j] * (int16_t)mem_r16(0x1F800000u + 8 * k) + r[3 * j + 1] * (int16_t)mem_r16(0x1F800002u + 8 * k)
+                     + r[3 * j + 2] * (int16_t)mem_r16(0x1F800004u + 8 * k)) / 4096 + t[j];
+        done = gpu_loose_poly(p, P, 0.5f);
+    } else {
+        done = in_arrow && arrow_poly(p, op);
+        if (!done) done = gpu_loose_poly(p, NULL, gte_dcls == DCLS_OBJ ? 0 : -1);
+        if (!done && gte_dcls == DCLS_NONE) done = gpu_pic_put(p);
+    }
     if (lg && present_count % 100 == 0) rt_logf("loose %s: code %02x ra %08x class %d\n", done ? "native" : "left", op, cpu.r[31], gte_dcls);
 }
-int rt_hook_80022fdc(void) { loose_link(); return 0; }
-int rt_hook_800231d8(void) { loose_link(); return 0; }
-void f_80071864(void);
-int rt_hook_80071864(void) {
-    static int in;
-    if (in || !native_on()) return 0;
-    const int prev = gte_dcls;
-    in = 1; gte_dcls = DCLS_OBJ; f_80071864(); in = 0; gte_dcls = prev;
+/* the native draw list (drawlist.h) instead of the ordering table */
+static int list_key(int32_t k) { return k < 0 ? 0 : k > 2047 ? 2047 : k; }
+static int list_link(int key, uint32_t first, uint32_t last) { if (!dl_link(key, first, last)) return 0; cpu.cycles += 4; return 1; }
+int rt_hook_80022fdc(void) { loose_link(); return list_link(list_key((int32_t)cpu.r[4]), cpu.r[5], cpu.r[5]); }
+int rt_hook_800231d8(void) { loose_link(); return list_link((int32_t)cpu.r[4] >> 3, cpu.r[5], cpu.r[5]); }
+int rt_hook_80023074(void) { if (gte_dcls == DCLS_NONE) gpu_pic_chain(cpu.r[5], cpu.r[6]); return list_link(list_key((int32_t)cpu.r[4]), cpu.r[5], cpu.r[6]); }
+int rt_hook_80022ed0(void) { dl_clear(); return 0; }
+int rt_hook_80022f24(void) {   /* a0 the list, a1 where its last packet is kept: 0xFFFFFF = none yet */
+    const uint32_t l = dl_merge(cpu.r[4]);
+    if (!l) return 0;
+    if (mem_r32(cpu.r[5]) == 0xFFFFFFu) mem_w32(cpu.r[5], l);
+    cpu.r[2] = l;
     return 1;
 }
+/* things of the world that belong to no model: rooms and models are drawn first, so these are depth tested like objects */
+static int world_run(void (*fn)(void), int *in) {
+    if (*in || !native_on()) return 0;
+    const int prev = gte_dcls;
+    *in = 1; gte_dcls = DCLS_OBJ; fn(); *in = 0; gte_dcls = prev;
+    return 1;
+}
+void f_80071864(void); void f_800738f0(void); void f_8007ab58(void);
+int rt_hook_80071864(void) { static int in; return world_run(f_80071864, &in); }
+int rt_hook_800738f0(void) { static int in; return world_run(f_800738f0, &in); }
+int rt_hook_8007ab58(void) { if (in_arrow || !native_on()) return 0; in_arrow = 1; f_8007ab58(); in_arrow = 0; return 1; }
 int studio_obj_native(void) { return obj_native() != 0; }
 int rt_hook_800112a8(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_800112a8, &in, DCLS_ROOM); }
 int rt_hook_80032184(void) { static int in; return dcls_run(f_80032184, &in, DCLS_OBJ); }

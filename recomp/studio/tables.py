@@ -71,8 +71,13 @@ HOOKS = {
     0x800101f8: "mesh tri face setup (Reptar 80010174): faces reaching behind the camera",
     0x80010360: "mesh quad face setup (Reptar 800102dc): same as 800101f8",
     0x80071864: "pickup sprites (Reptar 8008a954): DCLS_OBJ with the native renderer only",
+    0x800738f0: "smoke and other particles: DCLS_OBJ with the native renderer only",
+    0x8007ab58: "golf: one aiming arrow (and the arrows of the menus): depth with the native renderer only",
     0x80022fdc: "link a packet into the ordering table (Reptar 80021f78; native renderer: loose polygons)",
     0x800231d8: "link a packet into the ordering table by depth (Reptar 8002214c; native renderer: loose polygons)",
+    0x80023074: "link a chain of packets into the ordering table (Reptar 80022010; native draw list)",
+    0x80022ed0: "empty the ordering table (Reptar 80021e7c; native draw list)",
+    0x80022f24: "chain the ordering table in front of a list (Reptar 80021ed0; native draw list)",
 }
 STEP_HOOKS = {      # addiu address -> purpose: rt = rs + rt_step_XXXXXXXX(imm)
     0x8007d020: "golf power meter going back (8007cf0c): PS1 speed at any frame rate",

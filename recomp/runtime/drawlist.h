@@ -13,8 +13,8 @@
 #define DL_OUT (1u << 17)
 #define DL_TOP 8192
 #define DL_BATCH 256
-#define DL_TAB 0x800CE238u    /* the game's table: first, last packet of each bucket */
-#define DL_USED 0x800CE138u   /* a bit per used bucket */
+#define DL_TAB GAME_OT    /* the game's table: first, last packet of each bucket */
+#define DL_USED (GAME_OT - 0x100u)   /* a bit per used bucket */
 typedef struct { uint32_t addr, word, e1, saved; int next; uint8_t n, has_e1; } DlItem;   /* word 0: a packet of the game at addr, n words */
 static DlItem dl_pool[DL_POOL], dl_out[DL_OUT], dl_topv[DL_TOP];
 static int dl_head[DL_KEYS], dl_n, dl_top_n;   /* head: index + 1 */
@@ -24,9 +24,6 @@ static struct { uint32_t addr; unsigned at; int n; } dl_batch[DL_BATCH];
 static int dl_lg;
 
 int dl_on(void) {
-#ifdef GAME_STUDIO
-    return 0;   /* its table is not hooked yet: the pieces go into it as packets */
-#endif
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVELIST"); on = e ? atoi(e) != 0 : 1; dl_lg = getenv("RUGRATS_NATIVELISTLOG") != NULL; }
     return on && gpu_pic_on();
@@ -152,9 +149,14 @@ int dl_top(int end) {
 /* the last n pieces of dl_out as one packet in front of `list` */
 static uint32_t dl_node(uint32_t list, unsigned n) {
     const unsigned b = dl_bwr++ % DL_BATCH;
-    uint32_t p = mem_r32(0x800DE3B0u);   /* the game's packet memory, as 800220a8 takes it */
-    if ((int32_t)mem_r32(0x800DE3B8u) < (int32_t)(p + 8)) p = mem_r32(0x800DE3B4u);
-    mem_w32(0x800DE3B0u, p + 8);
+    uint32_t p = mem_r32(GAME_PKT);   /* the game's packet memory, as 800220a8 takes it */
+    if ((int32_t)mem_r32(GAME_PKT + 8) < (int32_t)(p + 8)) {
+        p = mem_r32(GAME_PKT + 4);
+#ifdef GAME_PKT_WRAP
+        mem_w32(GAME_PKT + 8, mem_r32(GAME_PKT + 12)); mem_w32(GAME_PKT_WRAP, 1);   /* as nativemesh.h room_packet_at */
+#endif
+    }
+    mem_w32(GAME_PKT, p + 8);
     mem_w32(p, 1u << 24 | (list & 0xFFFFFFu));
     mem_w32(p + 4, DL_WORD | b);
     dl_batch[b].addr = (p + 4) & 0x7FFFFCu; dl_batch[b].at = dl_wr; dl_batch[b].n = (int)n;
