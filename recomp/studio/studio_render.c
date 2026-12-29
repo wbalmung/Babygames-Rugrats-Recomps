@@ -157,8 +157,20 @@ int studio_obj_native(void) { return obj_native() != 0; }
 int rt_hook_800112a8(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_800112a8, &in, DCLS_ROOM); }
 int rt_hook_80032184(void) { static int in; return dcls_run(f_80032184, &in, DCLS_OBJ); }
 void fp_draw_set(uint32_t obj);   /* studio_opts.c: First Person Camera */
+/* Something carried (an animal of Round Up, holder+0x1c4) is placed at the holder's hands and drawn from inside the
+   holder's draw (80032b90, returns to 80032bac), every frame. Its skeleton 8004be40 holds places in the world and is
+   worked out only while obj+0 has no 0x1000000 ("pose is ready"); what takes that off again is its own animation, in
+   a timer callback (8006d198), so 30 times a second. On the PS1 that was every frame; at 120 fps the animal was drawn
+   where the holder had been up to 3 frames ago and then jumped after them. So: worked out again for every draw in
+   somebody's hands (same pose, today's place). RUGRATS_HELDPOSE=0 = off. */
+static void held_pose(uint32_t obj) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_HELDPOSE"); on = e ? atoi(e) != 0 : 1; }
+    if (on && cpu.r[31] == 0x80032bacu) mem_w32(obj, mem_r32(obj) & ~0x1000000u);
+}
 int rt_hook_80032554(void) {
     static int in;
+    held_pose(cpu.r[4]);
     if (in) return 0;
     fp_draw_set(cpu.r[4]);
     const int r = dcls_run(f_80032554, &in, DCLS_OBJ);
