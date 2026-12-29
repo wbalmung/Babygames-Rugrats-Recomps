@@ -92,24 +92,29 @@ nothing else is needed. The runtime checks at start that `disc=` is the disc the
 
 `build.py --target android` builds `Rugrats.apk` on the PC (the game's code inside: for your own phone only, never
 to share). `tools/make_installer.py` makes `build_installer/RugratsInstaller.apk` instead, which may be shared: it
-holds no game code and builds the game on the phone (`android/Builder.java`): disc picker -> copy to
+holds no game code and builds the games on the phone (`android/Builder.java`: list of games -> a game's page with Install /
+Play, settings, saves and build log): disc picker -> copy to
 `Android/data/recomp.rugrats/files/rugrats.bin` (first as `rugrats.bin.new`, which replaces it once the game is built, so a
 bad pick leaves the old game working; a file that fails the SHA1 check is kept as `rugrats.bin.unrecognised`) -> `recomp.c`
 (`librecomp_exe.so`) -> Termux's clang 21 + lld (`libclang_exe.so`, `liblld_exe.so`, pinned `.deb`s, `--fetch`
 downloads them) compile `gen/` (-O1) and the runtime (-O2) on every core -> `files/libmain.so` -> `android/Game.java`
-(SDL's activity) loads it. Rebuild: start `.Builder` with `--ez rebuild true`. Another disc: launcher shortcut
-"Change disc" (action `recomp.rugrats.DISC`). `--debuggable` allows `adb shell
+(SDL's activity) loads it, in a process of its own (`:game`). The games, their disc sizes and their settings rows come from
+`assets/games.json`, which make_installer.py writes from `launcher.py`'s tables. Search for Reptar keeps the app's top
+folders; Studio Tour has `studio/` below both (`files/studio/libmain.so`, `Android/data/recomp.rugrats/files/studio/`
+with `studiotour.bin`, `studiotour.ini`, `saves/`). One game runs at a time: playing the other one asks, then ends the first.
+For tests: start `.Builder` with `--es game studio` (opens that page), plus `--ez play true` or `--ez rebuild true`; `--es env
+"NAME=value;NAME=value"` is passed on to the game. `--debuggable` allows `adb shell
 run-as`; Android then shows a test-build warning. Both APKs use the same package and key, so either replaces the
-other and keeps the app folder (disc, saves, ini). After an app update the installer builds the game again
-before starting it (`libmain.so` older than the APK), so new runtime code reaches the phone. Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
+other and keeps the app folder (disc, saves, ini). After an app update a game has to be built again
+before it starts (**Update**: `libmain.so` older than the APK), so new runtime code reaches the phone. Times on a Pixel 7 Pro: copy 1.8 s, recompile 3 s, compile 25 s,
 link 0.2 s. The APK is 76 MB: libraries in `lib/` are stored uncompressed (Android's 16 KB page check), so clang's two
 big ones (`libLLVM.so`, `libclang-cpp.so`, ~200 MB) go deflated into `assets/llvm.zip` instead (~62 MB); a build unpacks
 them to `files/llvm` (~2 s) and removes them afterwards. One build at a time: reopening the app mid-build shows that
 build. A copy or build runs `android/BuildService.java`, a foreground service, so it keeps going while another app
 is in front (Android would freeze the app otherwise); compiling in the background takes about twice as long. No
 permission is asked for: the service needs only install-time permissions, and without the notification permission
-Android lists it under the quick settings' active apps instead of showing a progress notification. A build that
-ends in the background does not jump in front: the game starts when you come back to the app.
+Android lists it under the quick settings' active apps instead of showing a progress notification. A finished
+build never starts the game by itself: press Play.
 
 Local paths: compilers write source paths into programs, so build SDL3 for Android with
 `-DCMAKE_C_FLAGS` / `-DCMAKE_CXX_FLAGS` holding `-ffile-prefix-map=<SDL3 source folder>=SDL3`. `make_installer.py`
@@ -118,11 +123,10 @@ strips `libSDL3.so` (debug info) and refuses an APK with personal strings or loc
 
 Saves (`Android/data/recomp.rugrats/files`: `saves/card1.mcd`, `saves/rugrats_slotN.state`, `rugrats.ini`) survive an
 update (same package and key). Both APKs set `hasFragileUserData`, so Android 10+'s uninstall dialog offers to keep the
-app's data. The installer's saves screen (launcher shortcut "Saves" = action `recomp.rugrats.SAVES`, built into
-`res/xml/shortcuts.xml` by make_installer.py) exports them to one `.zip` (system save dialog, no permission) and imports
-such a `.zip` (only `saves/*.mcd|*.state` and `rugrats.ini` are taken) or a bare 128 KB `.mcd`. Before an import
-writes anything, the current files are copied to `saves/before-import-<date>/`. After an import while the game ran
-(same process) **Play** restarts the app so the game does not write its old memory card back.
+app's data. The Saves tab on a game's page exports them to one `.zip` (system save dialog, no permission) and imports
+such a `.zip` (only `saves/*.mcd|*.state` and that game's ini are taken; an export of the other game is refused) or a bare 128 KB `.mcd`. Before an import
+writes anything, the current files are copied to `saves/before-import-<date>/`. After an import while the game runs,
+**Play** starts it anew so it does not write its old memory card back.
 
 On-screen controls (`[input] touch`): -1 = on (shown until a controller is used, back on the next touch), 0 = off,
 2 = hidden (they work, nothing is drawn; the invisible MENU button stays at the top centre, Back also opens the

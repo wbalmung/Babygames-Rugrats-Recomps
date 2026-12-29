@@ -154,14 +154,17 @@ To make that download: `python -I recomp/tools/make_bundle.py --templeos`.
 
 ## Android
 
-`RugratsInstaller.apk` (arm64, Vulkan, Android 7+; the app is called **Babygames** on your phone) builds the game on the phone itself; no PC needed. On first start
-it asks for your disc image (`.bin` of any disc in the table above, same SHA1 check), copies it into the app's folder, translates it to C
-and compiles it with the compiler the app carries (about 30 seconds on a Pixel 7 Pro), then starts the game. Later
-starts go straight to the game. Your saves and settings survive updates. Uninstalling asks whether to keep the app's
-data (Android 10+: tick it to keep saves, settings and the disc copy). To build the game of another disc,
-long-press the app icon > **Change disc**. Long-press > **Saves** to export
-your memory card, quick saves and settings to one `.zip` or import them back (also a `.mcd` memory card from the PC
-version or an emulator); the disc screen offers **Import saves** too. The APK contains no game data or game code. To make it from source:
+`RugratsInstaller.apk` (arm64, Vulkan, Android 7+; the app is called **Babygames** on your phone) builds the games on the phone itself; no PC needed.
+It opens with a list of the games: Search for Reptar and Studio Tour. Pick one to get its page, with its settings, saves and an
+**Install** button. Install asks for your disc image (`.bin` of a disc in the table above, or of Studio Tour USA; same
+SHA1 check), copies it into the app's folder, translates it to C and compiles it with the compiler the app carries (about 30
+seconds on a Pixel 7 Pro). Then press **Play**. Both games can be installed at the same time; each has its own saves and
+settings. After an app update the button says **Update** once: the game is built again from the disc copy.
+
+On a game's page you can also change the disc (another release = another language), uninstall the game (saves and settings
+stay), and export your memory card, quick saves and settings to one `.zip` or import them back (also a `.mcd` memory card from
+the PC version or an emulator). Removing the app asks whether to keep its data (Android 10+: tick it to keep saves,
+settings and the disc copies). The APK contains no game data or game code. To make it from source:
 `python -I recomp/tools/make_installer.py` (details in [recomp/README.md](recomp/README.md#android)).
 
 Full details (controls, every option, how the recompiler and runtime work, debugging switches):

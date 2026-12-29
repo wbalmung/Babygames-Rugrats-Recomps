@@ -355,8 +355,8 @@ def main():
     game = games.of_disc(disc)   # Search for Reptar unless the disc boots another game's program (tools/games.py)
     out = os.path.abspath(a.out or os.path.join(os.path.dirname(HERE), game.out))
     reptar = game is games.REPTAR
-    if not reptar and (a.target != "native" or a.host != "win32"):
-        sys.exit(f"{game.name} builds for Windows (--host win32) only so far")
+    if not reptar and a.target == "linux":
+        sys.exit(f"{game.name} does not build for Linux yet")
     try:   # one folder holds one game's build: never mix them (the extract, the ini and the saves would be the other's)
         had = games.by_id(json.load(open(os.path.join(out, "extract", "disc.json"))).get("game", "reptar"))
     except (OSError, ValueError):

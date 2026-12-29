@@ -1,17 +1,19 @@
-"""Make the Android installer APK: an app that builds the game ON THE PHONE from the user's own disc image.
+"""Make the Android installer APK: an app that builds the games ON THE PHONE from the user's own disc images.
 No game data and no game code goes in it (checked before signing), so this APK may be published.
 
 usage: python -I recomp/tools/make_installer.py [--out DIR] [--debuggable] [--fetch] [--dxc PATH]
 
 Result: <out>/RugratsInstaller.apk (default out: build_installer/ next to recomp/; never committed). Inside:
-  classes.dex        recomp/android/Builder.java (picker + build steps) + Game.java + SDL's Java activity
+  classes.dex        recomp/android/Builder.java (list of games, their pages, build steps) + Game.java + SDL's Java activity
   lib/arm64-v8a/     librecomp_exe.so  recomp/tools/recomp.c built with the NDK (disc -> C, checks the SHA1)
                      libclang_exe.so, liblld_exe.so + their small libraries: Termux's clang / lld for aarch64
   assets/llvm.zip    libLLVM.so + libclang-cpp.so (clang's big libraries), deflated: unpacked on the phone per build
                      libSDL3.so        SDL3 for Android, as in build.py --target android
   assets/src.zip     our runtime sources (the SDL host, not the Win32 one), gpu_sdl.hlsl compiled to SPIR-V
-                     (gpu_sdl_spv.h, made here with dxc), the SDL3 headers, tools/tagsites.txt, tools/regions.txt
-  assets/regions.txt the same list of the seven discs, for the app (sizes and names)
+                     (gpu_sdl_spv.h, made here with dxc), the SDL3 headers, tools/tagsites.txt, tools/regions.txt,
+                     Studio Tour's own code (studio/)
+  assets/games.json  the games for the app: names, disc image sizes, runtime files left out, and the settings rows,
+                     taken from launcher.py's table (games_json() below)
   assets/sys.zip     C headers (Termux ndk-sysroot, no C++) + clang's own headers, crt objects, compiler-rt builtins
 
 Executables in the APK are named lib*_exe.so: Android only installs lib*.so files into the app's native library
@@ -27,7 +29,9 @@ build.py --target android (same package name and key: the installer replaces a b
 import argparse
 import hashlib
 import io
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +46,9 @@ TP = os.path.join(RECOMP, "thirdparty")
 sys.path.insert(0, RECOMP)
 sys.path.insert(0, HERE)
 import release_check  # noqa: E402
+import games  # noqa: E402
+import launcher  # noqa: E402  (the games and their settings, as the PC launcher shows them)
+import regions  # noqa: E402
 import build  # noqa: E402  (newest, find_ndk, find_dxc, build_shaders, run, APK_PACKAGE, ANDROID_API, ANDROID_TARGET)
 
 TERMUX = "https://packages.termux.dev/apt/termux-main/"
@@ -72,9 +79,62 @@ for _o, _n in RENAME.items():
     LIBS[_n.decode()] = "lib/" + _o.decode()
 SKIP_RUNTIME = set(build.HOST_FILES["win32"])   # Win32 host + DualSense HID: not on Android
 
+# Settings that are not in the phone's own menu (menu_items.h), or that need files next to the game
+NOT_ANDROID = {("video", "scale"), ("video", "fullscreen"), ("video", "ao"), ("discord", "enabled"), ("textures", "dump")}
+ANDROID_DEFAULT = {("video", "widescreen"): 2, ("video", "view_ext"): 0}   # host_common.c, #ifdef __ANDROID__
+OBJSORT = ("Video", "Fix model sort glitches", "video", "objsort", 0, launcher.BOOL, launcher.OFF_ON,
+           "A model's solid parts hide its parts behind them. Needs Renderer Fixes. Slow on phones: expect a much lower "
+           "frame rate. Off: original.")
+RENDER_FIXES = ("Objects stay hidden behind nearer walls; doubled faces no longer flicker; props right at the camera keep "
+                "their faces up to the screen edge. Off: original.")
+
+
+def game_settings(g):
+    out = []
+    for row in g.settings:
+        k = (row[2], row[3])
+        if k in NOT_ANDROID:
+            continue
+        rows = [row]
+        if k == ("video", "render_fixes"):   # two rows on phones
+            rows = [(*row[:7], RENDER_FIXES), OBJSORT]
+        for w in rows:
+            vals = list(w[5])
+            d = ANDROID_DEFAULT.get((w[2], w[3]), w[4])
+            if d not in vals:
+                sys.exit(f"{g.title}: {w[1]}: default {d} is not one of its values")
+            hint = re.sub(r"\s*In game: F\d[^.]*\.", "", w[7])   # keyboard keys
+            out.append({"tab": w[0], "section": launcher.SECTIONS.get(w[1], ""), "label": w[1], "sec": w[2], "key": w[3],
+                        "def": d, "vals": vals, "names": [launcher.value_text(w, v) for v in vals],
+                        "onoff": list(w[6]) == launcher.OFF_ON if isinstance(w[6], list) else False, "hint": hint})
+    return out
+
+
+def games_json():
+    """assets/games.json: launcher.py's games in its order; one without "file" is a "Coming soon" card"""
+    ready = {
+        "reptar": dict(sizes=sorted({r.size for r in regions.REGIONS}), extra="", skip=[],
+                       disc_text="Choose the disc image (.bin) of your own Rugrats: Search for Reptar. The game is then built "
+                                 "from it on this phone, in the language of the disc.",
+                       disc_hint="USA, Europe, France, Germany, Italy, Netherlands or Spain. About 600 MB."),
+        "studio": dict(sizes=[505830528], extra="studio", skip=sorted(build.REPTAR_ONLY),
+                       disc_text="Choose the disc image (.bin) of your own Rugrats: Studio Tour. The game is then built from "
+                                 "it on this phone.",
+                       disc_hint="The American disc (SLUS-00880). About 500 MB."),
+    }
+    out = []
+    for g in launcher.GAMES:
+        o = {"id": g["id"], "name": g["name"], "color": g["disc"].lstrip("#")}
+        if g["id"] in ready:
+            info = {"reptar": launcher.REPTAR_G, "studio": launcher.STUDIO_G}[g["id"]]
+            o.update(ready[g["id"]], title=games.by_id(g["id"]).name, file=info.file, settings=game_settings(info))
+        out.append(o)
+    return out
+
+
 MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{build.APK_PACKAGE}"
-    android:versionCode="3" android:versionName="1.1" android:installLocation="auto">
+    android:versionCode="4" android:versionName="1.2" android:installLocation="auto">
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
@@ -100,7 +160,8 @@ MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
           android:value="Compiles the game from the user's own disc image on the device (about a minute)"/>
     </service>
-    <activity android:name="recomp.rugrats.Game" android:label="Search for Reptar" android:exported="false"
+    <activity android:name="recomp.rugrats.Game" android:label="Babygames" android:exported="false"
+        android:process=":game"
         android:alwaysRetainTaskState="true" android:launchMode="singleInstance"
         android:screenOrientation="sensorLandscape" android:preferMinimalPostProcessing="true"
         android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
@@ -265,6 +326,9 @@ def main():
                 z.write(os.path.join(r, f), "sdlinc/" + os.path.relpath(os.path.join(r, f), inc).replace(os.sep, "/"))
         z.write(os.path.join(HERE, "tagsites.txt"), "tagsites.txt")
         z.write(os.path.join(HERE, "regions.txt"), "regions.txt")
+        for n in sorted(os.listdir(games.STUDIO_DIR)):
+            if n.endswith((".c", ".h")) or n == "tagsites.txt":
+                z.write(os.path.join(games.STUDIO_DIR, n), "studio/" + n)
         # Third-party code compiled on the phone too (Builder): rcheevos (RetroAchievements, MIT), the Recomp Achievements
         # library and cJSON (vendor/README.md)
         for lib in ("rcheevos", "rl_achievements", "cjson"):
@@ -274,7 +338,8 @@ def main():
                     if f.endswith((".c", ".h")) or f == "LICENSE.txt":
                         z.write(os.path.join(r, f), lib + "/" + os.path.relpath(os.path.join(r, f), rcv).replace(os.sep, "/"))
         names = z.namelist()
-    shutil.copy(os.path.join(HERE, "regions.txt"), assets)
+    with open(os.path.join(assets, "games.json"), "w", encoding="utf-8") as f:
+        json.dump(games_json(), f, ensure_ascii=False)
     bad = [n for n in names if "/gen/" in n or n.startswith("gen/") or "recomp_exe" in n or n.endswith((".bin", ".exe", ".so"))]
     if bad:
         sys.exit(f"refused: game-derived files in src.zip: {bad}")
@@ -302,30 +367,23 @@ def main():
     import app_icon
     resd = os.path.join(work, "res")
     app_icon.write_res(resd)
-    # launcher shortcuts (long-press the icon): "Saves" opens Builder's saves screen (export / import), "Change disc"
-    # its disc screen (another release = another language)
+    # launcher shortcuts (long-press the icon): one per game, which opens its page (Builder, extra "game")
     os.makedirs(os.path.join(resd, "xml"))
     os.makedirs(os.path.join(resd, "values"))
+    ready = [g for g in games_json() if "file" in g]
     with open(os.path.join(resd, "values", "strings.xml"), "w", encoding="utf-8") as f:
-        f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="saves_short">Saves</string>\n'
-                '  <string name="saves_long">Export or import saves</string>\n'
-                '  <string name="disc_short">Change disc</string>\n'
-                '  <string name="disc_long">Build from another disc</string>\n</resources>\n')
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + "".join(
+            f'  <string name="game_{g["id"]}">{g["name"]}</string>\n' for g in ready) + "</resources>\n")
     with open(os.path.join(resd, "xml", "shortcuts.xml"), "w", encoding="utf-8") as f:
-        f.write(f"""<?xml version="1.0" encoding="utf-8"?>
-<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-  <shortcut android:shortcutId="saves" android:enabled="true" android:icon="@mipmap/ic_launcher"
-      android:shortcutShortLabel="@string/saves_short" android:shortcutLongLabel="@string/saves_long">
-    <intent android:action="recomp.rugrats.SAVES" android:targetPackage="{build.APK_PACKAGE}"
-        android:targetClass="recomp.rugrats.Builder"/>
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                + "".join(f"""  <shortcut android:shortcutId="game_{g['id']}" android:enabled="true" android:icon="@mipmap/ic_launcher"
+      android:shortcutShortLabel="@string/game_{g['id']}">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="{build.APK_PACKAGE}"
+        android:targetClass="recomp.rugrats.Builder">
+      <extra android:name="game" android:value="{g['id']}"/>
+    </intent>
   </shortcut>
-  <shortcut android:shortcutId="disc" android:enabled="true" android:icon="@mipmap/ic_launcher"
-      android:shortcutShortLabel="@string/disc_short" android:shortcutLongLabel="@string/disc_long">
-    <intent android:action="recomp.rugrats.DISC" android:targetPackage="{build.APK_PACKAGE}"
-        android:targetClass="recomp.rugrats.Builder"/>
-  </shortcut>
-</shortcuts>
-""")
+""" for g in ready) + "</shortcuts>\n")
     flat = os.path.join(work, "res.zip")
     build.run([os.path.join(bt, "aapt2" + exe), "compile", "--dir", resd, "-o", flat])
     base = os.path.join(work, "base.apk")

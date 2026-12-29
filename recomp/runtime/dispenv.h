@@ -90,7 +90,9 @@ int GAME_HOOK(8009ca94, 8009f030)(void) {   /* PutDispEnv(a0) */
         mem_w8(DP_CMD + 7, (uint32_t)d.v1 & 255);
     }
     RT_ENTER();
-    for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, mem_r8(p + i)); if (i < 19) RT_POLL(GAME_AT(0x800b10f8u, 0x800b3964u)); }
+    /* Studio Tour's 800b3964 is written in two parts: regions.py moves every 0x800..... for the European Reptar discs, and
+       theirs have nothing at that place */
+    for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, mem_r8(p + i)); if (i < 19) RT_POLL(GAME_AT(0x800b10f8u, 0x80000000u + 0xb3964u)); }
     cpu.r[2] = p;
     return 1;
 }

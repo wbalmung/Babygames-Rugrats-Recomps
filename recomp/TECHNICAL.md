@@ -471,5 +471,5 @@ Known, and nobody is working on them as far as this file knows:
 - **SPU:** volume sweeps are treated as full volume, and noise voices are not emulated.
 - **Vertices the game changes after the GTE** keep whole-pixel positions.
 - **RetroAchievements:** options that change the game may touch memory the achievement set reads. Needs checking area by area.
-- **Studio Tour:** RecompLauncher support, Linux and Android builds, Discord status, mods. Two-player golf and races with real
+- **Studio Tour:** RecompLauncher support, Linux build, Discord status, mods. Two-player golf and races with real
   controllers need more testing.

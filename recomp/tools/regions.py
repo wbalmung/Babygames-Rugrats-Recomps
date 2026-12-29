@@ -103,11 +103,12 @@ def supported():
 _TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^\n]*|'
                     r"(?P<gp>\b0x800C3E80u?|\bgp\b|\bGP\b|\bcpu\.r\[28\])(?P<plus>\s*\+\s*)(?P<off>0x[0-9A-Fa-f]+|\d+)(?P<u>u?)\b|"
                     r"\b0x(?P<hex>80[012][0-9A-Fa-f]{5})(?P<hu>u?)\b|"
-                    r"(?<=_)(?P<name>80[012][0-9a-f]{5})(?![0-9A-Za-z])", re.S)
+                    r"(?:(?<=_)|(?<=HOOK\())(?P<name>80[012][0-9a-f]{5})(?![0-9A-Za-z])", re.S)
 
 
 def move_c(text, region, where=""):
-    """C source with every USA address (numbers, f_<address> names and gp offsets) moved; comments and strings stay"""
+    """C source with every USA address (numbers, f_<address> names, the first one in GAME_HOOK(...) / MM_HOOK(...)
+    and gp offsets) moved; comments and strings stay"""
     if region.usa:
         return text
     bad = []

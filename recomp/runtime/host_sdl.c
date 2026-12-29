@@ -6,6 +6,7 @@
    _TESTBTN, _SHOTFROM and _PACED work). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "game.h"
 #include "sdl34.h"   /* SDL 3.4 names when built against older SDL3 headers (Linux) */
 #include "ra.h"      /* RetroAchievements: login page, unlock toast */
 #include <math.h>
@@ -416,7 +417,7 @@ static int touch_hit(const TouchBtn *b, float x, float y, float grow) {
 /* ---- pause menu ---------------------------------------------------------------- */
 /* Opened by the small MENU button at the top centre (touch pad shown), F1, Android back, or a gamepad's L3 or R3 (Android: both at once; not Guide / PS: Steam's).
    The game is paused while it is open (menu_loop: host_present does not return). Main page: Resume, Save state,
-   Load state, the slot, Settings (and Quit on the desktop). Settings has the F1 menu's pages, built from the same
+   Load state, the slot, Settings, Quit (Android: back to the app's list of games). Settings has the F1 menu's pages, built from the same
    rows (menu_items.h, shared with host_win32.c): each change applies at once and is written to rugrats.ini
    (ini_set; tests only with RUGRATS_MENU_SAVE, as on Windows). The Game/Input page leads to Mods and Control
    Bindings, the Debug page to Level Select. Touch: tap a row (on a setting: left third = previous value, else next);
@@ -427,11 +428,7 @@ static uint64_t menu_opened;
 static float menu_scroll;
 static struct { int down, moved; float x0, y0, s0; } mtouch;
 enum { MP_MAIN, MP_TABS, MP_PAGE, MP_MODS, MP_BINDS, MP_LEVELS, MP_RA, MP_ACH };
-#ifdef __ANDROID__
-enum { MAIN_N = 5 };
-#else
-enum { MAIN_N = 6 };   /* + Quit */
-#endif
+enum { MAIN_N = 6 };
 static void say(const char *m);
 static void update_title(void);
 static void set_fullscreen(int on);
@@ -697,10 +694,10 @@ static const char *menu_hint(void) {
     case MP_MAIN: {
         static const char *const h[] = { "Back to the game.", "Save the game right here (during gameplay). Keyboard: F5.",
             "Go back to the save in this slot. Keyboard: F7.", "Slot for save / load state. Keyboard: F6 next slot.",
-            "All the options of the F1 menu.", "Close Rugrats." };
+            "All the options of the F1 menu.", "Close the game." };
         return r >= 0 && r < MAIN_N ? h[r] : "";
     }
-    case MP_TABS: return "Changes apply at once and are saved to rugrats.ini.";
+    case MP_TABS: return "Changes apply at once and are saved to " GAME_FILE ".ini.";
     case MP_PAGE: return r >= 1 && r <= page_n && page_items[r - 1] >= 0 ? menu_items[page_items[r - 1]].hint : "";
     case MP_MODS:
         if (!mods_count()) return "No mods installed. Add mods with the launcher, or put them in the mods folder (MODDING.md).";
@@ -1755,7 +1752,7 @@ static void update_title(void) {
         fps_shown = shown;
     }
     if (mods_active()) snprintf(md, sizeof md, " - %d mod%s", mods_active(), mods_active() == 1 ? "" : "s");
-    snprintf(t, sizeof t, "Rugrats: Search for Reptar (native, SDL) - %d fps%s%s%s%s", opt.fps, md, fps,
+    snprintf(t, sizeof t, GAME_TITLE " (native, SDL) - %d fps%s%s%s%s", opt.fps, md, fps,
              SDL_GetTicks() < msg_until ? " - " : "", SDL_GetTicks() < msg_until ? title_msg : "");
     if (strcmp(t, last)) { snprintf(last, sizeof last, "%s", t); SDL_SetWindowTitle(win, t); }
 }
@@ -1934,7 +1931,7 @@ void host_init(void) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* else SDL lets a full screen window turn */
 #endif
     if (run_hidden()) wf |= SDL_WINDOW_HIDDEN;
-    win = SDL_CreateWindow("Rugrats: Search for Reptar (native, SDL)", cw, ch, wf);
+    win = SDL_CreateWindow(GAME_TITLE " (native, SDL)", cw, ch, wf);
     if (!win) rt_fatal("SDL window: %s\n", SDL_GetError());
 #ifdef PLAT_SDLGPU
     if (opt.renderer && SDL_GetVersion() < SDL_VERSIONNUM(3, 4, 0)) {   /* gpu_sdl.c shows its frames through SDL 3.4's
@@ -2163,11 +2160,23 @@ static void perf_hint(int64_t work_ns) {
 }
 #endif
 
+static void quit_now(void) {
+    rt_logf("quit\n");
+#ifdef __ANDROID__
+    /* the game has a process of its own (android/Game.java). No exit(): it would tear the C library's and the driver's
+       objects down under Java's threads, which still run */
+    fflush(NULL);
+    _exit(0);
+#else
+    exit(0);
+#endif
+}
+
 void host_present(void) {
     pump();
-    if (quit) { rt_logf("quit\n"); exit(0); }
+    if (quit) quit_now();
     if (menu_open) menu_loop();
-    if (quit) { rt_logf("quit\n"); exit(0); }
+    if (quit) quit_now();
     int sync = want_vsync();
     if (sync != vsync_on) { SDL_SetRenderVSync(ren, sync ? 1 : 0); vsync_on = sync; }
     /* RUGRATS_PROF=1 (debug): every 120 frames, average and worst ms of game work (guest code, software raster, since
@@ -2289,7 +2298,7 @@ void host_present(void) {
 
 /* ---- entry ---------------------------------------------------------------- */
 static void load_config(void) {
-    snprintf(ini_path, sizeof ini_path, "%s" SEP "rugrats.ini", base_dir);
+    snprintf(ini_path, sizeof ini_path, "%s" SEP GAME_FILE ".ini", base_dir);
     ini_open(ini_path);
     config_load();
     show_fps = ini_int("video", "fps_counter", 0) != 0;
@@ -2317,7 +2326,8 @@ int main(int argc, char **argv) {
     /* Android: SDL's base path is "./" (= "/", not writable). The app's own external folder
        (Android/data/<package>/files) needs no permission and is reachable over USB: rugrats.ini, the disc, saves,
        mods and the log live there; internal storage if there is no external one. */
-    const char *bp = SDL_GetAndroidExternalStoragePath();
+    const char *bp = getenv("RUGRATS_HOME");   /* the installer app: this game's own folder in there (android/Game.java) */
+    if (!bp || !*bp) bp = SDL_GetAndroidExternalStoragePath();
     if (!bp) bp = SDL_GetAndroidInternalStoragePath();
     if (bp) SDL_CreateDirectory(bp);
 #else
@@ -2352,10 +2362,10 @@ int main(int argc, char **argv) {
     if (!opt.disc[0]) {
 #ifdef __ANDROID__
         char m[1300];
-        snprintf(m, sizeof m, "Copy your Rugrats .bin file into %s, then start the game again.", base_dir);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", m, NULL);
+        snprintf(m, sizeof m, "Copy your " GAME_TITLE " .bin file into %s, then start the game again.", base_dir);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_SHORT, m, NULL);
 #else
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rugrats", "Set disc= in rugrats.ini to the Rugrats .bin file this game was built from.", NULL);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_SHORT, "Set disc= in " GAME_FILE ".ini to the .bin file this game was built from.", NULL);
 #endif
         return RT_EXIT_NO_DISC;
     }

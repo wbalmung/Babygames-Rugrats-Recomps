@@ -269,15 +269,21 @@ def use_region(region):
     RESUME_POINTS = [region.move(a) for a in RESUME_POINTS]
 
 
-def use_game(game):
-    """Another game than Reptar (tools/games.py): none of the tables above apply to its program. Its own tables are
-    in recomp/studio/tables.py (same names); a table that file leaves out is empty."""
-    global TAG_SITES, TAG_RANGE, RESUME_POINTS, RESUME_ANY
+def game_tables(game):
+    """recomp/<id>/tables.py as a module"""
     import importlib.util
     path = os.path.join(games.RECOMP, game.id, "tables.py")
     spec = importlib.util.spec_from_file_location(game.id + "_tables", path)
     t = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(t)
+    return t
+
+
+def use_game(game):
+    """Another game than Reptar (tools/games.py): none of the tables above apply to its program. Its own tables are
+    in recomp/studio/tables.py (same names); a table that file leaves out is empty."""
+    global TAG_SITES, TAG_RANGE, RESUME_POINTS, RESUME_ANY
+    t = game_tables(game)
     for name, d in (("HOOKS", HOOKS), ("LOAD_HOOKS", LOAD_HOOKS), ("STEP_HOOKS", STEP_HOOKS)):
         d.clear()
         d.update(getattr(t, name, {}))
@@ -344,14 +350,27 @@ def c_tables():
     the phone). release_check.py refuses a commit while recomp.c's block between its TABLES markers differs."""
     def lit(s):
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    lines = []
-    for name, d in (("HOOKS", HOOKS), ("STEP_HOOKS", STEP_HOOKS), ("LOAD_HOOKS", LOAD_HOOKS)):
-        lines.append(f"static Hook {name}[] = {{")
-        lines += [f"    {{ 0x{a:08x}u, {lit(s)} }}," for a, s in d.items()]
-        lines.append("};")
+    def hooks(prefix, tables):
+        out = []
+        for name, d in tables:
+            out.append(f"static Hook {prefix}{name}[] = {{")
+            out += [f"    {{ 0x{a:08x}u, {lit(s)} }}," for a, s in d.items()]
+            out.append("};")
+        return out
+    lines = hooks("REPTAR_", (("HOOKS", HOOKS), ("STEP_HOOKS", STEP_HOOKS), ("LOAD_HOOKS", LOAD_HOOKS)))
     lines.append("static uint32_t RESUME_POINTS[] = { " + ", ".join(f"0x{a:08x}u" for a in RESUME_POINTS) + " };")
     lines += [f"#define TAG_RANGE0 0x{TAG_RANGE[0]:08x}u", f"#define TAG_RANGE1 0x{TAG_RANGE[1]:08x}u",
               f"#define FUNCS_PER_FILE {FUNCS_PER_FILE}"]
+    # Studio Tour's (studio/tables.py). recomp.c resumes any call chain there (RESUME_ANY) and has no fixed points.
+    g = games.STUDIO
+    t = game_tables(g)
+    if not t.RESUME_ANY or t.RESUME_POINTS or len(g.discs) != 1:
+        sys.exit("tools/recomp.c expects Studio Tour with RESUME_ANY, no RESUME_POINTS and one disc")
+    (sha1, (name, serial, lang)), = g.discs.items()
+    lines += hooks("STUDIO_", (("HOOKS", t.HOOKS), ("STEP_HOOKS", t.STEP_HOOKS), ("LOAD_HOOKS", t.LOAD_HOOKS)))
+    lines += [f"#define STUDIO_TAG_RANGE0 0x{t.TAG_RANGE[0]:08x}u", f"#define STUDIO_TAG_RANGE1 0x{t.TAG_RANGE[1]:08x}u",
+              f'#define STUDIO_SHA1 "{sha1}"', f"#define STUDIO_NAME {lit(name)}", f'#define STUDIO_LANGUAGE "{lang}"',
+              f'#define STUDIO_BOOT "{g.boots[0]}"']
     return "\n".join(lines) + "\n"
 
 

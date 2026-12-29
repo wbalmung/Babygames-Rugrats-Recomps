@@ -16,7 +16,7 @@ static int16_t mm_s16(int64_t v) { return (int16_t)(v < -0x8000 ? -0x8000 : v > 
 static void mm_rot(uint32_t a) { for (uint32_t i = 0; i < 9; i++) RT[i / 3][i % 3] = (int16_t)mem_r16(a + 2 * i); }
 static int64_t mm_dot(int i, const int16_t v[3]) { return (int64_t)RT[i][0] * v[0] + (int64_t)RT[i][1] * v[1] + (int64_t)RT[i][2] * v[2]; }
 
-/* (r8, r9, r10) to length 1 (4096): 1 / root out of the game's table */
+/* (r8, r9, r10) to length 1 (4096): 1 / root out of the game's table (Studio Tour's address in two parts: see dispenv.h) */
 static void mm_norm(void) {
     uint32_t *r = cpu.r;
     const int16_t v[3] = { (int16_t)r[8], (int16_t)r[9], (int16_t)r[10] };
@@ -31,7 +31,7 @@ static void mm_norm(void) {
     if ((int32_t)r[11] < 0) { r[11] = 24 - r[3]; r[12] = (uint32_t)((int32_t)r[2] >> (r[11] & 31)); }
     else r[12] = r[2] << (r[11] & 31);
     r[12] = (r[12] - 64) << 1;
-    r[13] = (uint32_t)(int32_t)(int16_t)mem_r16(GAME_AT(0x800BD584u, 0x800C483Cu) + r[12]);
+    r[13] = (uint32_t)(int32_t)(int16_t)mem_r16(GAME_AT(0x800BD584u, 0x80000000u + 0xC483Cu) + r[12]);
     for (int i = 0; i < 3; i++) r[8 + i] = (uint32_t)((int32_t)v[i] * (int16_t)r[13] >> (r[14] & 31));
     cpu.cycles += 24;
 }
