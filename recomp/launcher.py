@@ -426,12 +426,6 @@ class DiscInfo:
         self.name, self.sha1, self.boot, self.size = name, sha1, boot, size
 
 
-def two_renderers(rows, gpu):
-    """the Renderer row where there is no native one: Studio Tour"""
-    return [(*r[:4], 1, BOOL, ["CPU", gpu], "GPU: the graphics card draws the picture (fast at any resolution). CPU: drawn on the "
-             "processor (old path).") if (r[2], r[3]) == ("video", "renderer") else r for r in rows]
-
-
 class GameInfo:
     """Names of a game's files, its install folder and launcher.json keys, its discs, and which parts of the page it
     has. Reptar keeps every name the launcher had before Studio Tour came (rugrats.ini, "install_dir", ...)."""
@@ -445,8 +439,6 @@ class GameInfo:
         rl = relabel or {}
         self.settings = [(r[0], *rl[(r[2], r[3])][:1], *r[2:7], *rl[(r[2], r[3])][1:]) if (r[2], r[3]) in rl else r
                          for r in SETTINGS if (r[2], r[3]) not in hidden]
-        if gid != "reptar":
-            self.settings = two_renderers(self.settings, "GPU (D3D11)")
         self.tabs = [t for t in TABS if any(r[0] == t for r in self.settings)]
 
     def cfg(self, key):

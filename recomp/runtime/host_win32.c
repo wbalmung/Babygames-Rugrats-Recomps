@@ -566,7 +566,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_F9) { widescreen_toggle(); return 0; }
-#ifndef GAME_STUDIO
         if (wp == VK_F4 && !(lp & (1 << 29)) && !(lp & (1 << 30))) {     /* GPU (legacy) / GPU (native), not saved (Alt+F4 still closes) */
             opt.native_rooms = opt.renderer && !opt.native_rooms; opt_depthfix();
             if (opt.renderer) opt.renderer_row = 1 + opt.native_rooms;
@@ -574,7 +573,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             state_msg_time = GetTickCount();
             return 0;
         }
-#endif
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
             static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
             const int n = (int)(sizeof rates / sizeof *rates);
@@ -1275,18 +1273,12 @@ static void show(void) {
    To add a setting, add a row to menu_items[]. */
 /* host parts of the menu rows (menu_items.h lists them) */
 static int want_fs;
-#ifdef GAME_STUDIO
-static const char *const rend_names[] = { "CPU", "GPU (D3D11)" };
-#else
 static const char *const rend_names[] = { "CPU", "GPU (legacy)", "GPU (native)" };
-#endif
 static void ap_window(void) { resize_window(); }
 static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fullscreen = want_fs; }
 static void ap_title(void) { update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
-#ifndef GAME_STUDIO
 static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; opt_depthfix(); ap_res(); }
-#endif
 static void show_vsync(int v, char *out, int n) {
     if (!v) snprintf(out, n, "Off");
     else if (!d3d_ok()) snprintf(out, n, "On (needs D3D11)");

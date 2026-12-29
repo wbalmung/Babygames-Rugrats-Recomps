@@ -81,10 +81,10 @@ static void near_count(int lens, int kept) { (void)lens; (void)kept; }   /* no o
 /* Loose polygons (Reptar hooks.c loose_link): sprites, shadows and particles the game links itself are made native ones where their
    corners are known in camera space, so walls and objects hide them. RUGRATS_NATIVELOOSE=0 = off, RUGRATS_NATIVELOOSELOG=1 = who links what */
 static int native_on(void) { return opt.native_rooms && opt.depthfix && gpu_hw_on() && hw_room_on(); }
-/* The golf arrows (8007ab58; the menus' orange ones too, those are at the lens: 0 = left as they were). The far ones reach into the wall
+/* The golf arrows (8007ab58; the menus' orange ones too: those are made at the lens, with a projection of their own, and are pictures on the screen). The far ones reach into the wall
    behind the green and the game shows them all the same, so each is moved along the lines of sight, to the same place on the screen,
    to a quarter of its way behind the nearest arrow: behind the club and in front of the wall */
-static int in_arrow;
+int in_arrow;
 int subpx_point(uint32_t addr, uint32_t val, double p[3]);
 static int arrow_poly(uint32_t p, uint32_t op) {
     static double lo = 1e9, last = 1e9; static uint32_t frame;
@@ -94,7 +94,8 @@ static int arrow_poly(uint32_t p, uint32_t op) {
         if (!subpx_point(p + 8 + 8 * k, mem_r32(p + 8 + 8 * k), P[k])) return 0;
         if (P[k][2] < z) z = P[k][2];
     }
-    if (z < 65) return 0;
+    if (z < 1) return 0;
+    if (z < 65) return gpu_pic_put_any(p);
     if (frame != present_count) { frame = present_count; last = lo; lo = 1e9; }
     if (z < lo) lo = z;
     const double z0 = last < lo ? last : lo, f = (z0 + (z - z0) / 4) / z;
@@ -118,7 +119,7 @@ static void loose_link(void) {
     } else {
         done = in_arrow && arrow_poly(p, op);
         if (!done) done = gpu_loose_poly(p, NULL, gte_dcls == DCLS_OBJ ? 0 : -1);
-        if (!done && gte_dcls == DCLS_NONE) done = gpu_pic_put(p);
+        if (!done) done = gpu_pic_put(p);   /* a picture on the screen: also from 800738f0 and 80031eac; it leaves alone what has a place in the world */
     }
     if (lg && present_count % 100 == 0) rt_logf("loose %s: code %02x ra %08x class %d\n", done ? "native" : "left", op, cpu.r[31], gte_dcls);
 }
@@ -145,6 +146,11 @@ static int world_run(void (*fn)(void), int *in) {
 }
 void f_80071864(void); void f_800738f0(void); void f_8007ab58(void);
 int rt_hook_80071864(void) { static int in; return world_run(f_80071864, &in); }
+/* models drawn outside the lists of the rooms: 8008b8b4 the clapperboard at the start of a race, 8008b9b4, 8007b16c */
+void f_8008b8b4(void); void f_8008b9b4(void); void f_8007b16c(void);
+int rt_hook_8008b8b4(void) { static int in; return world_run(f_8008b8b4, &in); }
+int rt_hook_8008b9b4(void) { static int in; return world_run(f_8008b9b4, &in); }
+int rt_hook_8007b16c(void) { static int in; return world_run(f_8007b16c, &in); }
 int rt_hook_800738f0(void) { static int in; return world_run(f_800738f0, &in); }
 int rt_hook_8007ab58(void) { if (in_arrow || !native_on()) return 0; in_arrow = 1; f_8007ab58(); in_arrow = 0; return 1; }
 int studio_obj_native(void) { return obj_native() != 0; }

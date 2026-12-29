@@ -70,11 +70,11 @@ static uint32_t pj_point(uint32_t v, uint32_t out) {
    / 4, and which sides of the box a0 (x, y, depth: least, most) it is outside of. In threes, as the game does. Returns where they are */
 void gte_project_list(void) {
     uint32_t *r = cpu.r;
-    const uint32_t box = r[4], src = r[6], out = r[5] < 0x78 ? 0x1F800000u : mem_r32(0x800C3E84u);
+    const uint32_t box = r[4], src = r[6], out = r[5] < 0x78 ? 0x1F800000u : mem_r32(GAME_AT(0x800C3E84u, 0x800C713Cu));
     const int n = (int32_t)r[5], g = n > 0 ? (n + 2) / 3 : 0;
     const int x0 = (int16_t)mem_r16(box), x1 = (int16_t)mem_r16(box + 2), y0 = (int16_t)mem_r16(box + 4), y1 = (int16_t)mem_r16(box + 6);
     const uint32_t z0 = mem_r16(box + 8), z1 = mem_r16(box + 10);
-    pj_whole = r[31] == 0x8008F720u;
+    pj_whole = r[31] == GAME_AT(0x8008F720u, 0x80073A38u);
     for (uint32_t i = 0; i < 3 * (uint32_t)g; i++) {
         const uint32_t o = out + 8 * i, z = pj_point(src + 8 * i, o) >> 2, xy = mem_r32(o);
         const int x = (int16_t)xy, y = (int16_t)(xy >> 16);
@@ -86,6 +86,7 @@ void gte_project_list(void) {
     cpu.cycles += 4 + (g ? 32 * (unsigned)g - 8 : 8);
 }
 
+#ifndef GAME_STUDIO   /* Studio Tour works out the places of these itself */
 /* 8003414c: the shadow of a character: a0 camera, a1 the numbers of the bones it is made of, a2 the bones, a3 the height it lies at. A
    box around them on the ground, turned as the body is, is drawn as one textured face */
 void f_8009f278(void); void f_8001eb4c(void); void f_80021f78(void); void gte_cam(double r[9], double t[3]);
@@ -347,6 +348,7 @@ void gte_project_trail(void) {
     r[2] = shown;
 }
 
+#endif
 /* The library's own: a point (8009fd88), three (8009fdb8: the water) or four (8009fe78) on the screen, depth / 4 of the last returned.
    They also hand out the chip's depth cue and error flags, which nobody here reads */
 static void pj_lib(const uint32_t *v, const uint32_t *out, int n, uint32_t cue, uint32_t flags) {
@@ -357,18 +359,18 @@ static void pj_lib(const uint32_t *v, const uint32_t *out, int n, uint32_t cue, 
     cpu.r[2] = z[n - 1] >> 2; cpu.r[3] = 0;
     cpu.cycles += n == 4 ? 20 : 12;
 }
-int rt_hook_8009fd88(void) {
+int GAME_HOOK(8009fd88, 800a2284)(void) {
     if (!gte_native_on()) return 0;
     pj_lib(&cpu.r[4], &cpu.r[5], 1, cpu.r[6], cpu.r[7]);
     return 1;
 }
-int rt_hook_8009fdb8(void) {
+int GAME_HOOK(8009fdb8, 800a22b4)(void) {
     if (!gte_native_on()) return 0;
     const uint32_t sp = cpu.r[29], out[3] = { cpu.r[7], mem_r32(sp + 0x10), mem_r32(sp + 0x14) };
     pj_lib(&cpu.r[4], out, 3, mem_r32(sp + 0x18), mem_r32(sp + 0x1C));
     return 1;
 }
-int rt_hook_8009fe78(void) {
+int GAME_HOOK(8009fe78, 800a2374)(void) {
     if (!gte_native_on()) return 0;
     const uint32_t sp = cpu.r[29], out[4] = { mem_r32(sp + 0x10), mem_r32(sp + 0x14), mem_r32(sp + 0x18), mem_r32(sp + 0x1C) };
     pj_lib(&cpu.r[4], out, 4, mem_r32(sp + 0x20), mem_r32(sp + 0x24));
@@ -389,7 +391,7 @@ static int32_t pj_face(uint32_t ix, uint32_t pts, int a, int b, int c) {   /* co
     return (int32_t)face_area(t.xy, t.has, t.f);
 }
 static uint32_t pj_side(int32_t a) { return a < 2 ? 1 : a > 0x1D4C0 ? 2 : 0; }   /* 1 = from behind, 2 = too big to be true */
-int rt_hook_800239e8(void) {
+int GAME_HOOK(800239e8, 80024a98)(void) {
     if (!gte_native_on()) return 0;
     const int32_t a = pj_face(cpu.r[4], cpu.r[5], 0, 1, 2);
     mem_w32(cpu.r[6], (uint32_t)a);
@@ -397,7 +399,7 @@ int rt_hook_800239e8(void) {
     cpu.cycles += 12;
     return 1;
 }
-int rt_hook_80023a8c(void) {
+int GAME_HOOK(80023a8c, 80024b3c)(void) {
     if (!gte_native_on()) return 0;
     const uint32_t a = 0u - (uint32_t)pj_face(cpu.r[4], cpu.r[5], 3, 1, 2);
     const int32_t b = pj_face(cpu.r[4], cpu.r[5], 0, 1, 2);
@@ -406,7 +408,7 @@ int rt_hook_80023a8c(void) {
     cpu.cycles += 20;
     return 1;
 }
-int rt_hook_8009fe48(void) {
+int GAME_HOOK(8009fe48, 800a2344)(void) {
     if (!gte_native_on()) return 0;
     PjFace t;
     for (int k = 0; k < 3; k++) pj_corner(&t, k, cpu.r[4 + k], tag_ld[4 + k]);

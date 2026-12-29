@@ -8,6 +8,10 @@
 #include "studio_game.h"
 #else
 
+/* a routine or address both games have: Search for Reptar's, Studio Tour's */
+#define GAME_HOOK(reptar, studio) rt_hook_##reptar
+#define GAME_AT(reptar, studio) reptar
+
 #define GAME_FILE "rugrats"                          /* <GAME_FILE>.ini, <GAME_FILE>.log */
 #define GAME_TITLE "Rugrats: Search for Reptar"      /* window title, Discord */
 #define GAME_SHORT "Rugrats"                         /* message boxes */

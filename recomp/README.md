@@ -626,7 +626,7 @@ tries fewer, then Off (logged). Alpha-tested cut-outs (texel 0) keep hard inner 
   midpoint the exact average of its two ends as drawn (their sub-pixel positions where they have one). Side effect:
   textured split walls line up better (toy store brick mortar no longer steps at split edges). Needs Sub-pixel 3D on.
 
-**GPU renderer** (`renderer=1` in `[video]`, "GPU (legacy)" in Rugrats, where the native one is the default; used at every internal resolution including 1x; F1 row "Renderer"; `RUGRATS_RENDERER=0/1/2`;
+**GPU renderer** (`renderer=1` in `[video]`, "GPU (legacy)"; the native one is the default, in Studio Tour too; used at every internal resolution including 1x; F1 row "Renderer"; `RUGRATS_RENDERER=0/1/2`;
 `runtime/gpu_d3d11.c`): the hi-res VRAM is a D3D11 render target (RGBA8, 5-bit values / 31, mask bit in alpha)
 instead of the threaded software shadow. Every polygon, sprite, line, fill and upload is drawn into it by a pixel
 shader that does the PS1 texel / CLUT / texture window / shading / dither logic, reading textures from a copy of the

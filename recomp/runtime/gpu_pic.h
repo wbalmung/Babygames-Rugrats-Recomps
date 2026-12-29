@@ -14,6 +14,7 @@ int gpu_pic_on(void) {
     if (on < 0) { const char *e = getenv("RUGRATS_NATIVE2D"); on = e ? atoi(e) != 0 : 1; pic_lg = getenv("RUGRATS_NATIVE2DLOG") != NULL; }
     return on && opt.native_rooms && hw_s && hw_room_on();
 }
+static int pic_any;   /* 1 = also one whose corners are points of the world (gpu_pic_put_any) */
 /* a shape made a piece: the slot's word. 0 = a corner is a point of the world */
 static uint32_t pic_make(const Shape *s, uint32_t addr) {
     Pic q = { 0 };
@@ -26,7 +27,7 @@ static uint32_t pic_make(const Shape *s, uint32_t addr) {
         if (i < 9) q.f[i++] = s->xy[k];
         if (i < 9 && s->tex) q.f[i++] = s->uv[k];
         for (int j = 0; j < 3; j++) q.c[k][j] = s->raw && !s->gour ? 128 : s->col[k] >> (8 * j) & 255;
-        if (q.kind == PIC_POLY) {
+        if (q.kind == PIC_POLY && !pic_any) {
             int fx, fy;
             if (subpx_tag_get(s->at[k], s->xy[k], &fx, &fy) >= 0) return 0;
             known += subpx_find(s->xy[k]) >= 0;
@@ -84,6 +85,7 @@ int gpu_pic_put(uint32_t pkt) {
     pic_made++;
     return 1;
 }
+int gpu_pic_put_any(uint32_t pkt) { pic_any = 1; const int r = gpu_pic_put(pkt); pic_any = 0; return r; }
 /* every packet of a chain (a1 first, a2 last; the text of a screen, the wallpaper) */
 void gpu_pic_chain(uint32_t p, uint32_t last) {
     if (!gpu_pic_on()) return;

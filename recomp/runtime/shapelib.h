@@ -1,5 +1,5 @@
 /* Included by gpu.c only, in place: uses its static state.
-   The game's drawing library (native renderer): 80022xxx, one routine each for a dot, line, triangle or quad, plain, textured, shaded, or
+   The game's drawing library (native renderer; the same in both games): 80022xxx, one routine each for a dot, line, triangle or quad, plain, textured, shaded, or
    both, grey or coloured. a0 what it is (0x1000000 texture as it is, 0x2000000 see-through and 0x600000 how, 0x7000 which corner's depth
    counts, 0x8000 a bit nearer), a1 the numbers of its corners, a2 the points (8 bytes: place, depth), then the numbers of its colours, the
    colours, the texture. The game makes a PS1 packet of it; here it goes straight into the draw list. One we cannot take (a corner that is
@@ -28,11 +28,16 @@ int gpu_shadow(int key, const double p[4][3], uint32_t col, const uint32_t uv[4]
 /* a piece of the world if its corners are known there, else of the picture. 0 = neither */
 static uint32_t sh_piece(const Shape *s, uint32_t tk) {
     uint32_t w = s->nv >= 3 && sh_loose_on() ? loose_make(s, NULL, gte_dcls == DCLS_OBJ ? 0.0f : -1.0f, tk) : 0;
-    if (!w && gte_dcls == DCLS_NONE) w = pic_make(s, tk);   /* (the sky, the golf arrow: of the world, drawn in list order) */
+    if (!w && (gte_dcls == DCLS_NONE || GAME_AT(0, 1))) w = pic_make(s, tk);   /* (the sky, the golf arrow: of the world, drawn in list order) */
     return w;
 }
+#ifdef GAME_STUDIO
+extern int in_arrow;   /* studio_render.c: the golf arrows get a place of their own as they are linked */
+#else
+enum { in_arrow = 0 };
+#endif
 static int sh_lib(int nv, int tex, int gour, int coloured) {
-    if (!sh_on() || (gte_dcls != DCLS_NONE && gte_dcls != DCLS_OBJ) || dl_n + 2 > DL_POOL) return 0;
+    if (in_arrow || !sh_on() || (gte_dcls != DCLS_NONE && gte_dcls != DCLS_OBJ) || dl_n + 2 > DL_POOL) return 0;
     const uint32_t *r = cpu.r, how = r[4], ix = r[5], pts = r[6], sp = r[29], tx = coloured ? tex ? mem_r32(sp + 0x14) : 0 : r[7];
     const uint32_t pal = coloured ? mem_r32(sp + 0x10) : 0;
     /* only two of them hand on which world point a corner is; of the others such a corner is known by its place, and they are the game's */
@@ -74,23 +79,24 @@ static int sh_lib(int nv, int tex, int gour, int coloured) {
     cpu.cycles += cyc;
     return 1;
 }
-int rt_hook_8002242c(void) { return sh_lib(1, 0, 0, 0); }
-int rt_hook_800224c8(void) { return sh_lib(1, 0, 0, 1); }
-int rt_hook_80022598(void) { return sh_lib(2, 0, 0, 0); }
-int rt_hook_80022664(void) { return sh_lib(2, 0, 0, 1); }
-int rt_hook_80022764(void) { return sh_lib(2, 0, 1, 1); }
-int rt_hook_80022880(void) { return sh_lib(3, 0, 0, 0); }
-int rt_hook_80022964(void) { return sh_lib(3, 0, 0, 1); }
-int rt_hook_80022a7c(void) { return sh_lib(3, 0, 1, 1); }
-int rt_hook_80022bc4(void) { return sh_lib(3, 1, 0, 0); }
-int rt_hook_80022cbc(void) { return sh_lib(3, 1, 0, 1); }
-int rt_hook_80022de8(void) { return sh_lib(3, 1, 1, 1); }
-int rt_hook_80022f44(void) { return sh_lib(4, 0, 0, 0); }
-int rt_hook_8002303c(void) { return sh_lib(4, 0, 0, 1); }
-int rt_hook_80023168(void) { return sh_lib(4, 0, 1, 1); }
-int rt_hook_800232dc(void) { return sh_lib(4, 1, 0, 0); }
-int rt_hook_800233f4(void) { return sh_lib(4, 1, 0, 1); }
-int rt_hook_80023540(void) { return sh_lib(4, 1, 1, 1); }
+int GAME_HOOK(8002242c, 800234dc)(void) { return sh_lib(1, 0, 0, 0); }
+int GAME_HOOK(800224c8, 80023578)(void) { return sh_lib(1, 0, 0, 1); }
+int GAME_HOOK(80022598, 80023648)(void) { return sh_lib(2, 0, 0, 0); }
+int GAME_HOOK(80022664, 80023714)(void) { return sh_lib(2, 0, 0, 1); }
+int GAME_HOOK(80022764, 80023814)(void) { return sh_lib(2, 0, 1, 1); }
+int GAME_HOOK(80022880, 80023930)(void) { return sh_lib(3, 0, 0, 0); }
+int GAME_HOOK(80022964, 80023a14)(void) { return sh_lib(3, 0, 0, 1); }
+int GAME_HOOK(80022a7c, 80023b2c)(void) { return sh_lib(3, 0, 1, 1); }
+int GAME_HOOK(80022bc4, 80023c74)(void) { return sh_lib(3, 1, 0, 0); }
+int GAME_HOOK(80022cbc, 80023d6c)(void) { return sh_lib(3, 1, 0, 1); }
+int GAME_HOOK(80022de8, 80023e98)(void) { return sh_lib(3, 1, 1, 1); }
+int GAME_HOOK(80022f44, 80023ff4)(void) { return sh_lib(4, 0, 0, 0); }
+int GAME_HOOK(8002303c, 800240ec)(void) { return sh_lib(4, 0, 0, 1); }
+int GAME_HOOK(80023168, 80024218)(void) { return sh_lib(4, 0, 1, 1); }
+int GAME_HOOK(800232dc, 8002438c)(void) { return sh_lib(4, 1, 0, 0); }
+int GAME_HOOK(800233f4, 800244a4)(void) { return sh_lib(4, 1, 0, 1); }
+int GAME_HOOK(80023540, 800245f0)(void) { return sh_lib(4, 1, 1, 1); }
+#ifndef GAME_STUDIO   /* Studio Tour's own ways to do these are packets, taken as they are linked (gpu_pic_put) */
 /* the fade (8001cf2c): a see-through grey a1 over the whole picture, in front of the list a0 points at */
 int gpu_fade(uint32_t list, uint32_t grey) {
     if (!sh_on()) return 0;
@@ -211,6 +217,9 @@ int gpu_thin(int key, const uint32_t at[2], uint32_t col) {
     const uint32_t tk = dl_token(), word = loose_make(&s, c, 0, tk);
     return word && dl_put(key < 0 ? 0 : key >= DL_KEYS ? DL_KEYS - 1 : key, word, tk, 3);
 }
+#else
+static void text_drop(void) {}
+#endif
 /* The wallpaper of the menus and the pause: two squares side by side over the whole picture, filled with a 128 x 128 piece of the
    texture sheet over and over (a texture window), then the window off again. x, y: which piece; it is also which palette */
 static void sh_wall(int key, uint32_t page, uint32_t x, uint32_t y, uint32_t grey, int semi) {
@@ -224,7 +233,7 @@ static void sh_wall(int key, uint32_t page, uint32_t x, uint32_t y, uint32_t gre
             s.at[k] = ~0u; s.xy[k] = (uint16_t)px | (uint32_t)(uint16_t)py << 16;
             s.col[k] = grey & 0xFFFFFF; s.uv[k] = (k & 1 ? 0xFFu : 0) | (k & 2 ? 0xFF00u : 0);
         }
-        s.uv[0] |= ((0x1FF - (x + 3 * y)) << 6 | 0x2B) << 16;
+        s.uv[0] |= ((GAME_AT(0x1FF, 0x1C1) - (x + 3 * y)) << 6 | GAME_AT(0x2B, 0x1C)) << 16;
         s.uv[1] |= page << 16;
         const uint32_t tk = dl_token();
         dl_put(key, pic_make(&s, tk), tk, 9);
@@ -234,20 +243,21 @@ static void sh_wall(int key, uint32_t page, uint32_t x, uint32_t y, uint32_t gre
     cpu.cycles += 48;
 }
 static int sh_wall_on(void) { return sh_on() && gte_dcls == DCLS_NONE && dl_n + 8 < DL_POOL; }
-int rt_hook_8003528c(void) {   /* the one behind */
+int GAME_HOOK(8003528c, 80043920)(void) {   /* the one behind */
     if (!sh_wall_on()) return 0;
-    const uint32_t gp = cpu.r[28], x = mem_r32(gp + 0x1EC);
-    sh_wall(0x1F5, x == 2 ? 0x1A : 0x19, x, mem_r32(gp + 0x1F0), ((uint32_t)mem_r8(gp + 0x20D) - mem_r8(gp + 0x20C)) * 0x10101u, 0);
+    const uint32_t gp = cpu.r[28], x = mem_r32(gp + GAME_AT(0x1EC, 0x230)), grey = gp + GAME_AT(0x20C, 0x224);
+    sh_wall(0x1F5, GAME_AT(0x19, 0x14) + (x == 2), x, mem_r32(gp + GAME_AT(0x1F0, 0x234)), ((uint32_t)mem_r8(grey + 1) - mem_r8(grey)) * 0x10101u, 0);
     return 1;
 }
-void f_8003528c(void);
-int rt_hook_80034fdc(void) {   /* it, and the one coming in over it */
+void f_8003528c(void); void f_80043920(void);
+int GAME_HOOK(80034fdc, 80043670)(void) {   /* it, and the one coming in over it */
     if (!sh_wall_on()) return 0;
-    const uint32_t gp = cpu.r[28], x = mem_r32(gp + 0x1E4), ra = cpu.r[31];
-    cpu.r[31] = 0x8003500Cu; f_8003528c(); cpu.r[31] = ra;
-    sh_wall(0x1F4, x == 2 ? 0x3A : 0x39, x, mem_r32(gp + 0x1E8), mem_r8(gp + 0x20C) * 0x10101u, 1);
+    const uint32_t gp = cpu.r[28], x = mem_r32(gp + GAME_AT(0x1E4, 0x228)), ra = cpu.r[31];
+    cpu.r[31] = GAME_AT(0x8003500Cu, 0x800436A0u); GAME_AT(f_8003528c, f_80043920)(); cpu.r[31] = ra;
+    sh_wall(0x1F4, GAME_AT(0x39, 0x34) + (x == 2), x, mem_r32(gp + GAME_AT(0x1E8, 0x22C)), mem_r8(gp + GAME_AT(0x20C, 0x224)) * 0x10101u, 1);
     return 1;
 }
+#ifndef GAME_STUDIO
 /* two pictures of the menus */
 int rt_hook_8003f0f0(void) {   /* always the same one, 20 x 6 */
     static const uint32_t xy[4] = { 0xFFB500D2u, 0xFFB500E6u, 0xFFBB00D2u, 0xFFBB00E6u }, uv[4] = { 0x64FB94C0u, 0x001E94D4u, 0xA0C0u, 0xA0D4u };
@@ -354,3 +364,4 @@ int rt_hook_80031db8(void) {
     cpu.cycles += 8;
     return 1;
 }
+#endif

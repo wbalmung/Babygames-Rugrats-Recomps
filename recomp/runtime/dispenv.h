@@ -3,9 +3,10 @@
    place on the TV, interlace, 24 bit) and shows it with PutDispEnv (8009ca94), which makes the GPU commands 05 08 06 07 out of it.
    Here the structure is used itself. The library's copy of the last one is kept as it does: other code and save states read it, and
    the steps take the same time. RUGRATS_NATIVEDISP=0 = the commands, 2 = the commands, each compared with the structure */
-#define DP_DEBUG 0x800BCC02u   /* the library's debug level */
-#define DP_LAST 0x800BCC6Cu    /* its copy of the last DISPENV */
-#define DP_CMD 0x800E8250u     /* its last value of each display command */
+#define DP_DEBUG GAME_AT(0x800BCC02u, 0x800C3EBAu)   /* the library's debug level */
+#define DP_LAST (DP_DEBUG + 0x6A)    /* its copy of the last DISPENV */
+#define DP_PAL GAME_AT(0x800BCBA0u, 0x800C32C8u)       /* video mode: 1 = 50 Hz */
+#define DP_CMD GAME_AT(0x800E8250u, 0x800F4868u)     /* its last value of each display command */
 typedef struct { int x, y, mode, h1, h2, v1, v2; } DispSet;
 static DispSet dp_want; static int dp_cmp;
 static int dp_mode(void) {
@@ -16,15 +17,15 @@ static int dp_mode(void) {
 static int dp_clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int dp_s16(uint32_t a) { return (int16_t)mem_r16(a); }
 static DispSet dp_read(uint32_t p) {
-    const int w = dp_s16(p + 4), h = dp_s16(p + 6), pal = (int)(mem_r32(0x800BCBA0u) & 255);
+    const int w = dp_s16(p + 4), h = dp_s16(p + 6), pal = (int)(mem_r32(DP_PAL) & 255);
     const int k = w < 281 ? 0 : w < 353 ? 1 : w < 401 ? 2 : w < 561 ? 3 : 4;
     static const uint8_t width[5] = { 0, 1, 0x40, 2, 3 };
     DispSet d;
     d.x = mem_r16(p) & 0x3FF; d.y = mem_r16(p + 2) & 0x3FF;
     d.mode = width[k] | (pal == 1 ? 8 : 0) | (mem_r8(p + 0x11) ? 0x10 : 0) | (mem_r8(p + 0x10) ? 0x20 : 0) |
              (mem_r8(DP_DEBUG + 1) ? 0x80 : 0) | (h > (pal ? 288 : 256) ? 0x24 : 0);
-    const int dot = mem_r8(0x800BCCFCu + (uint32_t)k), sw = dp_s16(p + 12), sh = dp_s16(p + 14);
-    const uint32_t range = 0x800BCCD4u + 4u * (uint32_t)(pal * 5 + k);
+    const int dot = mem_r8(DP_DEBUG + 0xFA + (uint32_t)k), sw = dp_s16(p + 12), sh = dp_s16(p + 14);
+    const uint32_t range = DP_DEBUG + 0xD2 + 4u * (uint32_t)(pal * 5 + k);
     const int left = mem_r16(range), wide = mem_r16(range + 2) - left;
     int x0 = left + dp_s16(p + 8) * dot, x1 = x0 + (sw ? wide * sw >> 8 : wide);
     int y0 = dp_s16(p + 10) + (pal ? 0x13 : 0x10), y1 = y0 + (sh ? sh : 240);
@@ -57,7 +58,7 @@ static void dp_compare(uint32_t v) {
     if (v != mine && ++bad <= 20) rt_logf("display settings: %08x, from the structure %08x\n", v, mine);
     if (++c % 1000 == 0) rt_logf("display settings: %u compared, %u differ\n", c, bad);
 }
-int rt_hook_8009ca94(void) {   /* PutDispEnv(a0) */
+int GAME_HOOK(8009ca94, 8009f030)(void) {   /* PutDispEnv(a0) */
     const uint32_t p = cpu.r[4];
     const int on = dp_mode();
     dp_cmp = 0;
@@ -80,7 +81,7 @@ int rt_hook_8009ca94(void) {   /* PutDispEnv(a0) */
     for (uint32_t i = 8; i < 16; i += 2) same &= mem_r16(DP_LAST + i) == mem_r16(p + i);
     if (!same) {
         RT_ENTER();
-        mem_w8(p + 0x12, mem_r32(0x800BCBA0u) & 255);
+        mem_w8(p + 0x12, mem_r32(DP_PAL) & 255);
         RT_ENTER();
         g.h1 = d.h1; g.h2 = d.h2;
         mem_w8(DP_CMD + 6, (uint32_t)d.h1 & 255);
@@ -89,17 +90,17 @@ int rt_hook_8009ca94(void) {   /* PutDispEnv(a0) */
         mem_w8(DP_CMD + 7, (uint32_t)d.v1 & 255);
     }
     RT_ENTER();
-    for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, mem_r8(p + i)); if (i < 19) RT_POLL(0x800b10f8u); }
+    for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, mem_r8(p + i)); if (i < 19) RT_POLL(GAME_AT(0x800b10f8u, 0x800b3964u)); }
     cpu.r[2] = p;
     return 1;
 }
-int rt_hook_8009c1cc(void) {   /* SetDispMask(a0): 0 = black screen */
+int GAME_HOOK(8009c1cc, 8009e768)(void) {   /* SetDispMask(a0): 0 = black screen */
     const uint32_t show = cpu.r[4];
     if (dp_mode() != 1) return 0;
     RT_ENTER();
     if (!show) {
         RT_ENTER();
-        for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, 0xFF); if (i < 19) RT_POLL(0x8009eed8u); }
+        for (uint32_t i = 0; i < 20; i++) { mem_w8(DP_LAST + i, 0xFF); if (i < 19) RT_POLL(GAME_AT(0x8009eed8u, 0x800a1474u)); }
     }
     RT_ENTER();
     g.disp_off = !show;

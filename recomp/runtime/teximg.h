@@ -34,7 +34,7 @@ static void tx_leave(void) {
 }
 static void tx_drop(void) { tx_live = tx_own = tx_noted = 0; tx_d0 = 512; tx_d1 = -1; }   /* a save state brought its own vram[] */
 
-int rt_hook_8009db08(void) {   /* LoadImage(a0 = x, y, w, h; a1 = pixels), right before it sends them */
+int GAME_HOOK(8009db08, 800a00a4)(void) {   /* LoadImage(a0 = x, y, w, h; a1 = pixels), right before it sends them */
     for (int i = 0; i < 4; i++) tx_want[i] = (int16_t)mem_r16(cpu.r[4] + 2u * (uint32_t)i);
     tx_src = cpu.r[5];
     tx_noted = 1;

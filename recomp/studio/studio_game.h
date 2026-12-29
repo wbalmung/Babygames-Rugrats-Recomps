@@ -3,6 +3,9 @@
    game's program. */
 #pragma once
 
+#define GAME_HOOK(reptar, studio) rt_hook_##studio
+#define GAME_AT(reptar, studio) studio
+
 #define GAME_FILE "studiotour"
 #define GAME_TITLE "Rugrats: Studio Tour"
 #define GAME_SHORT "Rugrats: Studio Tour"
@@ -18,6 +21,7 @@
 #define GAME_LAYER_ENV \
     { { 0x0D0ADCu, 0x0D0BC4u, 0x0D0C94u, 0x0D0D64u, 0x0D0E34u, 0x0D0F04u, 0x0D0FD4u }, \
       { 0x0D0B50u, 0x0D0C20u, 0x0D0CF0u, 0x0D0DC0u, 0x0D0E90u, 0x0D0F60u, 0x0D1030u } }
+#define GAME_FULL_ENV 0x0D110Cu   /* the full-screen one before them: clears the picture */
 /* XA cutscene audio (F1 Cutscenes volume): DATA/CINEMAT/CINEPAK*.BIN, 26 files in one run of the disc (LBA 70250 to
    150274, nothing else between). Their tracks are the in-engine scenes' and level flyovers' premixed sound; voice lines
    are DATA/AXA/SPEECH.ISF (Dialogue). Level music is libsnd (Music). */

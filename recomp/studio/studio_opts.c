@@ -40,10 +40,13 @@ void f_8002515c(void);
 int rt_hook_8002515c(void) {
     static int inside, env = -1;
     if (env < 0) { const char *e = getenv("RUGRATS_HUDGTE"); env = e ? atoi(e) != 0 : 1; }
-    if (inside || !env || !opt.widescreen || cpu.r[31] != 0x80073a38u) return 0;
+    int gte_native_on(void); void gte_project_list(void);   /* project.h: without the GTE (native renderer) */
+    if (inside) return 0;
+    const int nat = gte_native_on();
+    if (!env || !opt.widescreen || cpu.r[31] != 0x80073a38u) { if (nat) gte_project_list(); return nat; }
     const int ws = opt.widescreen;
     inside = 1; opt.widescreen = WS_OFF;
-    f_8002515c();
+    if (nat) gte_project_list(); else f_8002515c();
     opt.widescreen = ws; inside = 0;
     return 1;
 }

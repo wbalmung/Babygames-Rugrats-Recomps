@@ -1,5 +1,5 @@
 /* Included by gte.c only, in place: uses its static state. */
-/* The game's matrix routines (PsyQ library: 8009f2d8 / 8009f398 normalize, 8009f488 / 8009f598 matrix x matrix, 8009f724 matrix x
+/* The game's matrix routines (PsyQ library, the same in both games: 8009f2d8 / 8009f398 normalize, 8009f488 / 8009f598 matrix x matrix, 8009f724 matrix x
    long vector, 8009fbe8 / 8009fc38 / 8009fc64 x short vector, 8009fe18 rotate + translate) as plain arithmetic. The game's own rules use the results, so they are the same to the
    last bit: products cut to 1/4096, 16-bit limits. The rotation register is still set, code after them counts on it. Same time on
    the game's clock (4 a routine, 8 a GTE command).
@@ -31,7 +31,7 @@ static void mm_norm(void) {
     if ((int32_t)r[11] < 0) { r[11] = 24 - r[3]; r[12] = (uint32_t)((int32_t)r[2] >> (r[11] & 31)); }
     else r[12] = r[2] << (r[11] & 31);
     r[12] = (r[12] - 64) << 1;
-    r[13] = (uint32_t)(int32_t)(int16_t)mem_r16(0x800C0000u + r[12] - 0x2A7Cu);
+    r[13] = (uint32_t)(int32_t)(int16_t)mem_r16(GAME_AT(0x800BD584u, 0x800C483Cu) + r[12]);
     for (int i = 0; i < 3; i++) r[8 + i] = (uint32_t)((int32_t)v[i] * (int16_t)r[13] >> (r[14] & 31));
     cpu.cycles += 24;
 }
@@ -165,17 +165,21 @@ static int mm_run(void (*mine)(void), void (*orig)(void), uint32_t out, int n, u
     if (++runs % 100000 == 0) rt_logf("matmath: %u compared, %u differ, %u with an interrupt\n", runs, bad, tick);
     return 1;
 }
+#define MM_HOOK(reptar, studio, ...) int GAME_HOOK(reptar, studio)(void) { return mm_run(__VA_ARGS__); }
+void f_800a1904(void), f_800a19c4(void), f_800a1ab4(void), f_800a1d50(void), f_800a1ff4(void), f_800a2104(void), f_800a2154(void), f_800a2180(void), f_800a2314(void), f_800a1bc4(void);
 #define MM_KEEP 0xFFFF00F4u   /* what a compiled caller counts on: r2, r4-r7, r16 up (r24, r25 among them, but they agree or are taken out) */
-int rt_hook_8009f2d8(void) { return mm_run(mm_norm, f_8009f2d8, 0, 0, 0, 0, 0xFFFFFFFEu); }
-int rt_hook_8009f398(void) { return mm_run(mm_ortho, f_8009f398, cpu.r[5], 5, 0, 0, MM_KEEP); }
-int rt_hook_8009f488(void) { return mm_run(mm_mul0, f_8009f488, cpu.r[6], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
-int rt_hook_8009f724(void) { return mm_run(mm_long, f_8009f724, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
+MM_HOOK(8009f2d8, 800a1904, mm_norm, GAME_AT(f_8009f2d8, f_800a1904), 0, 0, 0, 0, 0xFFFFFFFEu)
+MM_HOOK(8009f398, 800a19c4, mm_ortho, GAME_AT(f_8009f398, f_800a19c4), cpu.r[5], 5, 0, 0, MM_KEEP)
+MM_HOOK(8009f488, 800a1ab4, mm_mul0, GAME_AT(f_8009f488, f_800a1ab4), cpu.r[6], 5, 0, 0, MM_KEEP & ~(1u << 24))
+MM_HOOK(8009f724, 800a1d50, mm_long, GAME_AT(f_8009f724, f_800a1d50), cpu.r[6], 3, 0, 0, 0xFFFFFFFEu)
+#ifndef GAME_STUDIO   /* it has no such one */
 int rt_hook_8009f9c8(void) { return mm_run(mm_into0, f_8009f9c8, cpu.r[4], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
-int rt_hook_8009fad8(void) { return mm_run(mm_into1, f_8009fad8, cpu.r[5], 5, 0, 0, MM_KEEP & ~(1u << 24)); }
-int rt_hook_8009fbe8(void) { return mm_run(mm_sv, f_8009fbe8, cpu.r[6], 3, 0, 0, 0xFFFFFFFEu); }
-int rt_hook_8009fc38(void) { return mm_run(mm_ss, f_8009fc38, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
-int rt_hook_8009fc64(void) { return mm_run(mm_ss2, f_8009fc64, cpu.r[6], 2, 0, 0, 0xFFFFFFFEu); }
-int rt_hook_8009fe18(void) { return mm_run(mm_rt, f_8009fe18, cpu.r[5], 3, cpu.r[6], 1, 0xFFFFFFFEu); }
+#endif
+MM_HOOK(8009fad8, 800a1ff4, mm_into1, GAME_AT(f_8009fad8, f_800a1ff4), cpu.r[5], 5, 0, 0, MM_KEEP & ~(1u << 24))
+MM_HOOK(8009fbe8, 800a2104, mm_sv, GAME_AT(f_8009fbe8, f_800a2104), cpu.r[6], 3, 0, 0, 0xFFFFFFFEu)
+MM_HOOK(8009fc38, 800a2154, mm_ss, GAME_AT(f_8009fc38, f_800a2154), cpu.r[6], 2, 0, 0, 0xFFFFFFFEu)
+MM_HOOK(8009fc64, 800a2180, mm_ss2, GAME_AT(f_8009fc64, f_800a2180), cpu.r[6], 2, 0, 0, 0xFFFFFFFEu)
+MM_HOOK(8009fe18, 800a2314, mm_rt, GAME_AT(f_8009fe18, f_800a2314), cpu.r[5], 3, cpu.r[6], 1, 0xFFFFFFFEu)
 
 /* ---- bones ------------------------------------------------------------ */
 /* 8004a5dc (a0 character, a1 its bones: 32 bytes each) works out every bone from its parent in slots of 32 bytes at 0x1f800000 (one per
@@ -186,7 +190,7 @@ static struct { double r[9], t[3]; int ok; } xb_s[XB_N];
 static struct { uint32_t at; double r[9], d[3]; int16_t m[9]; int ok; } xb[XB_N];   /* d: exact - the game's place */
 static int xb_in, xb_n;
 static int xb_slot(uint32_t a) { a -= 0x1F800000u; return a & 31 || a >= XB_N * 32u ? -1 : (int)(a / 32); }
-int rt_hook_8009f598(void) {
+int GAME_HOOK(8009f598, 800a1bc4)(void) {
     int p = -1, o = -1; double l[9], lt[3];
     if (xb_in && (p = xb_slot(cpu.r[4])) >= 0 && (o = xb_slot(cpu.r[6])) > 0) {
         for (uint32_t i = 0; i < 9; i++) l[i] = (int16_t)mem_r16(cpu.r[5] + 2 * i);
@@ -203,7 +207,7 @@ int rt_hook_8009f598(void) {
         }
     }
     const uint32_t out = cpu.r[6];
-    if (!mm_run(mm_mul1, f_8009f598, out, 8, 0, 0, MM_KEEP & ~(1u << 24))) return 0;
+    if (!mm_run(mm_mul1, GAME_AT(f_8009f598, f_800a1bc4), out, 8, 0, 0, MM_KEEP & ~(1u << 24))) return 0;
     if (xb_in && xb_n < XB_N) {   /* the next bone in line */
         const int b = xb_n++;
         if ((xb[b].ok = o > 0 && xb_s[o].ok) != 0) for (int i = 0; i < 9; i++) {
@@ -213,6 +217,7 @@ int rt_hook_8009f598(void) {
     }
     return 1;
 }
+#ifndef GAME_STUDIO   /* its bones: as the game has them */
 int rt_hook_8004a5dc(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_EXACTBONE"); on = e ? atoi(e) != 0 : 1; }
@@ -229,6 +234,7 @@ int rt_hook_8004a5dc(void) {
     }
     return 1;
 }
+#endif
 /* the bone whose matrix is at `at`: its rotation as the game keeps it (turned over), and what the game cut off its place. 0 = not known */
 int gte_bone(uint32_t at, double r[9], double d[3]) {
     for (int b = 0; b < XB_N; b++) if (xb[b].ok && xb[b].at == at) {

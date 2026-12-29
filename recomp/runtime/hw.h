@@ -79,6 +79,7 @@ int dl_top(int end);
 void dl_clear(void);
 uint32_t dl_merge(uint32_t list);
 int gpu_pic_put(uint32_t pkt);                          /* a linked 2D packet made a native piece (gpu.c); 0 = left alone */
+int gpu_pic_put_any(uint32_t pkt);                      /* the same for one the GTE projected (Studio Tour: the arrows of the menus) */
 void gpu_pic_chain(uint32_t first, uint32_t last);      /* the same for every packet of a chain */
 /* its see-through faces (hw_glass_add); e1: bits 0-1 the semi mode its last face leaves behind, 4 = that face set dithering too */
 uint32_t gpu_glass_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4], const uint16_t *ix, int n, int nsub, int e1);

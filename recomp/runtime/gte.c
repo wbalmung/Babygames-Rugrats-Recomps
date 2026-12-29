@@ -639,10 +639,9 @@ void gte_op(uint32_t op) {
     }
 }
 
-#ifndef GAME_STUDIO   /* these call Search for Reptar's own routines */
+#include "game.h"
 #include "matmath.h"
 #include "project.h"
-#endif
 
 /* ---- save state (savestate.c) ---------------------------------------- */
 #include "savestate.h"

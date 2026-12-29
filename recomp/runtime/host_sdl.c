@@ -443,13 +443,8 @@ void hooks_level_request(int db);
 
 /* host parts of the shared rows (menu_items.h lists them) */
 static int want_fs;
-#ifdef GAME_STUDIO
-static const char *const rend_names[] = { "CPU", "GPU" };
-#define REND_ROW opt.renderer
-#else
 static const char *const rend_names[] = { "CPU", "GPU (legacy)", "GPU (native)" };
 #define REND_ROW opt.renderer_row
-#endif
 static void ap_window(void) {
 #ifndef __ANDROID__
     if (!fullscreen) { int w, h; window_size(&w, &h); SDL_SetWindowSize(win, w, h); }
@@ -460,9 +455,7 @@ static void ap_fs(void) { set_fullscreen(want_fs); opt.fullscreen = want_fs; }
 #endif
 static void ap_title(void) { update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
-#ifndef GAME_STUDIO
 static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; opt_depthfix(); ap_res(); }
-#endif
 static void show_vsync(int v, char *out, int n) {
     if (!v) snprintf(out, n, "Off");
     else if (display_hz > 0) snprintf(out, n, "On (%d Hz)", display_hz);
@@ -1828,14 +1821,12 @@ static void on_key(const SDL_KeyboardEvent *k) {
         return;
     }
     if (c == SDLK_F9) { widescreen_toggle(); return; }
-#ifndef GAME_STUDIO
     if (c == SDLK_F4 && !(k->mod & SDL_KMOD_ALT)) {   /* GPU (legacy) / GPU (native), not saved (Alt+F4 closes the window) */
         opt.native_rooms = opt.renderer && !opt.native_rooms; opt_depthfix();
         if (opt.renderer) opt.renderer_row = 1 + opt.native_rooms;
         say(opt.renderer ? opt.native_rooms ? "Renderer: GPU (native)" : "Renderer: GPU (legacy)" : "Renderer: CPU (native needs the GPU)");
         return;
     }
-#endif
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
         static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
         const int n = (int)(sizeof rates / sizeof *rates);

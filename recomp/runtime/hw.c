@@ -240,6 +240,9 @@ static const uint32_t layer_env[2][GAME_LAYERS] = GAME_LAYER_ENV;   /* game.h */
 int gpu_layer_env(uint32_t pkt, int n);   /* layerenv.h */
 int gpu_draw_list(uint32_t pkt, int n);   /* drawlist.h */
 static int layer_note(uint32_t addr, int n) {
+#ifdef GAME_FULL_ENV
+    if (addr == GAME_FULL_ENV) return gpu_layer_env(addr, n);
+#endif
     if (n < 2 || addr < layer_env[0][0] || addr > layer_env[1][GAME_LAYERS - 1]) return 0;
     uint32_t w0;
     memcpy(&w0, ram + ((addr + 4) & 0x7FFFFC), 4);
