@@ -205,9 +205,9 @@ static MenuItem menu_items[] = {
       "On: in the house between levels, Tommy now and then says one of his unused lines (needs Restored Lines On).", T_AUDIO },
     { "Golf Reactions", MI_CHOICE, &opt.voice_golf, v_bool, 2, off_on, NULL, NULL, "audio", "voice_golf", NULL,
       "On: mini golf babies react to hole in one, birdie, bogey and over par, and sometimes while the ball rolls. Off: original.", T_AUDIO },
+#endif
     { "Reptar Bar Sound", MI_CHOICE, &opt.bar_roar, v_barsnd, 3, barsnd_names, NULL, NULL, "audio", "bar_roar", NULL,
       "The sound when you pick up a Reptar bar: the original chime and roar, the chime alone, or nothing.", T_AUDIO },
-#endif
     { "Note Fade-out", MI_CHOICE, &opt.note_fade, v_bool, 2, off_on, NULL, NULL, "audio", "note_fade", NULL,
       "On: music notes the game cuts off instantly fade out over a few milliseconds instead (removes the clicks).", T_AUDIO },
 #ifndef GAME_STUDIO

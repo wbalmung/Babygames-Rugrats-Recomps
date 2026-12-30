@@ -471,7 +471,7 @@ REPTAR_G = GameInfo("reptar", APP, "Search for Reptar", "Rugrats.exe", "rugrats"
 # Studio Tour (games.py, recomp/studio/): its F1 menu leaves out the rows that need Reptar's game code (menu_items.h,
 # GAME_STUDIO); the launcher shows the same rows (--check compares both).
 STUDIO_HIDDEN = {("audio", "chatter"), ("audio", "voice_restore"), ("audio", "voice_hub"),
-                 ("audio", "voice_golf"), ("audio", "bar_roar"), ("audio", "cine_music"), ("video", "view_ext"),
+                 ("audio", "voice_golf"), ("audio", "cine_music"), ("video", "view_ext"),
                  ("input", "rcam_override"),
                  ("game", "wall_bonk"), ("game", "shot_walk"), ("game", "circus_jump"), ("game", "light_fixes"),
                  ("game", "cookie_fixes"), ("game", "minor_fixes"), ("game", "hub_world"), ("game", "seasonal"),

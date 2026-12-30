@@ -1943,6 +1943,13 @@ voice out from 0.42 s to 0.43 s after key-on (user-picked; `RUGRATS_BARCUT=<ms>,
 skips the call. `8007013c` from `8005ea28` (program 0, notes 0x1b / 0x19, SPU 0x2c950) plays around the same time
 but is a different sound (it is the footstep). Debug: `RUGRATS_SFXLOG=1` logs every call of the effect wrappers (`8006f26c`, `8006f2fc`, `8006f3a4`,
 `8006f438`, `8006f644`, `80070064`, `8007013c`) and of libsnd `SsUtKeyOnV` (`800a99a8`) with args and caller.
+Studio Tour has the same row (`studio/studio_opts.c`): its Reptar bars play the very same sample (byte for byte, SPU 0x17090 in the
+pirate cove) as sound id 5 through `800774bc`, called for it only from the pickup handler `80047910` (ra `800479f4`); the
+voice comes from its `SsUtKeyOnV`, `800abd34`. `RUGRATS_SFXLOG=1` logs `800774bc` / `800778b8` / `800abd34` there.
+Studio Tour effects that never sounded (fixed, `RUGRATS_SFXHOLD=0` = the game's own): an effect takes the first of voices 17..23 that is
+silent and not in the mask gp+0xc64, which is emptied every frame, but the voice starts only at the next vblank. With more than one
+frame a vblank the next effect took the same voice and the first was never heard. Voices given out in the last two vblanks now count as taken,
+and the ambient loops (`80077a5c`) leave voices with a playing effect alone.
 Cookie pickup (note for a possible "replace the roar with the cookie chime" option): pickup handler `800514b0` jumps
 on item byte +0xa9 via table `0x8001389c`; types 4 and 14 go to `8005199c`, which plays sound 0x1d through `8006f26c`
 (ra `800519a4`): program 15 tone 1, SPU 0x53ae0, a ~1.07 s rising chime. Swapping means changing a0 0x1c -> 0x1d in

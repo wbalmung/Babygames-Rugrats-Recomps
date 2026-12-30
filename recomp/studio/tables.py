@@ -63,6 +63,10 @@ HOOKS = {
     0x8002d3a0: "room holding a point (Reptar 8002b660): no eye clamp for the freecam",
     0x80019d70: "scene stream CD callback (Reptar 80019c88): packet arrival times",
     0x80075ff8: "scene packet fetch (Reptar 8007412c): Smooth Cutscenes, padding sectors",
+    0x800774bc: "sound effect play (id) (role of Reptar 8006f26c): Reptar Bar Sound, sfx debug log",
+    0x800778b8: "sound effect play (id, position): sfx debug log",
+    0x80077a5c: "ambient loops (waterfall, ...): leave the voices of playing effects alone",
+    0x800abd34: "libsnd SsUtKeyOnV (Reptar 800a99a8): the voice for Reptar Bar Sound, sfx debug log",
     # studio_render.c
     0x800112a8: "room geometry renderer (Reptar 80010e14): GTE depth kind DCLS_ROOM",
     0x80032184: "world object draw (Reptar 80031b84): GTE depth kind DCLS_OBJ",

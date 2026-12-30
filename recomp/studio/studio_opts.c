@@ -821,8 +821,83 @@ int rt_hook_80075ff8(void) {
     return 1;
 }
 
+/* ---- Reptar Bar Sound (Reptar rt_hook_8006f26c / rt_hook_800a99a8) ---------------------------------------------------
+   The sound of a collected Reptar bar is Search for Reptar's own sample, byte for byte: the chime (first ~0.42 s) and
+   the roar in one. opt.bar_roar: 1 both (original); 0 chime only: the SPU fades that voice out from 0.42 s to 0.43 s
+   (RUGRATS_BARCUT=<start ms>,<fade ms> to try others); 2 no sound. RUGRATS_SFXLOG=1 logs the effect calls. */
+#define SFX_REPTAR_BAR 5u   /* played only by the pickup handler 80047910 (ra 800479f4) */
+void spu_cut_next(int voice, int samples, int fade);
+static int bar_cut_armed, bar_cut_at, bar_cut_fade;
+static uint32_t bar_cut_vbl;   /* only a key-on in the same vblank (the call itself) counts */
+static void sfx_log(const char *fn) {
+    static int on = -1;
+    if (on < 0) on = getenv("RUGRATS_SFXLOG") != NULL;
+    if (!on) return;
+    const uint32_t sp = cpu.r[29];
+    rt_logf("sfx %s a %x %x %x %x st %x %x %x %x ra %08x vbl %u\n", fn, cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7],
+            mem_r32(sp + 0x10), mem_r32(sp + 0x14), mem_r32(sp + 0x18), mem_r32(sp + 0x1c), cpu.r[31], hooks_frame());
+}
+/* Effects that never sounded. An effect takes the first voice of 17..23 that is not sounding and not in the mask gp+0xc64
+   of the voices taken this frame (800774bc, 800778b8). The voice only starts at the next vblank, and the mask is emptied
+   every frame (800773cc): with more than one frame a vblank the next effect found the voice still silent, took it too,
+   and the first one was never heard (a Reptar bar with a footstep a frame later). A PS1 frame is never shorter than a
+   vblank. Voices given out in this vblank or the one before count as taken now.
+   The game's ambient loops (80077a5c: waterfall, ...) take a voice from their own list (gp+0xc68, bit 0 = voice 15)
+   without looking whether an effect is on it, which cut that effect off; such a voice is not on the list now until the
+   effect has ended (with an empty list the game tries again the next frame).
+   RUGRATS_SFXHOLD=0 = the game's own. */
+#define SFX_TAKEN (GP + 0xc64u)
+#define SFX_AMBIENT (GP + 0xc68u)
+#define SPU_KEYSTAT 0x800C6794u     /* libspu: voices keyed on */
+static uint32_t sfx_kv[24];         /* vblank of the voice's last SsUtKeyOnV */
+static int sfx_hold_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_SFXHOLD"); on = e ? atoi(e) != 0 : 1; }
+    return on;
+}
+static int sfx_fresh(int v) { return sfx_kv[v] && hooks_frame() - sfx_kv[v] < 2; }
+static void sfx_hold(void) {
+    if (!sfx_hold_on()) return;
+    uint32_t m = 0;
+    for (int v = 17; v < 24; v++) if (sfx_fresh(v)) m |= 1u << v;
+    if (m) mem_w32(SFX_TAKEN, mem_r32(SFX_TAKEN) | m);
+}
+static int sfx_busy(int v) {
+    return sfx_fresh(v) || ((mem_r32(SPU_KEYSTAT) >> v & 1) && mem_r16(0x1F801C0Cu + (uint32_t)v * 16));
+}
+void f_80077a5c(void);
+int rt_hook_80077a5c(void) {   /* the voices with an effect on them are off the list for this pass */
+    static int inside;
+    if (inside || !sfx_hold_on()) return 0;
+    uint32_t busy = 0;
+    for (int i = 0; i < 8; i++) if (sfx_busy(15 + i)) busy |= 1u << i;
+    busy &= mem_r8(SFX_AMBIENT);
+    mem_w8(SFX_AMBIENT, mem_r8(SFX_AMBIENT) & ~busy);
+    inside = 1; f_80077a5c(); inside = 0;
+    mem_w8(SFX_AMBIENT, mem_r8(SFX_AMBIENT) | busy);
+    return 1;
+}
+int rt_hook_800778b8(void) { sfx_hold(); sfx_log("778b8"); return 0; }
+int rt_hook_800abd34(void) {
+    sfx_log("keyonv");
+    if (cpu.r[4] < 24) sfx_kv[cpu.r[4]] = hooks_frame();
+    if (bar_cut_armed && hooks_frame() == bar_cut_vbl) spu_cut_next((int)cpu.r[4], bar_cut_at, bar_cut_fade);
+    bar_cut_armed = 0;
+    return 0;
+}
+int rt_hook_800774bc(void) {
+    sfx_hold();
+    sfx_log("774bc");
+    if (opt.bar_roar == 1 || cpu.r[4] != SFX_REPTAR_BAR) return 0;
+    if (opt.bar_roar == 2) { cpu.r[2] = 24; return 1; }   /* what it returns when no voice is free */
+    static int at = -1, fade;
+    if (at < 0) { at = 420; fade = 10; const char *e = getenv("RUGRATS_BARCUT"); if (e) sscanf(e, "%d,%d", &at, &fade); }
+    bar_cut_armed = 1; bar_cut_vbl = hooks_frame(); bar_cut_at = at * 441 / 10; bar_cut_fade = fade * 441 / 10;
+    return 0;
+}
+
 void opts_state(StateIO *s) {
     st_prefix(s, "studio_opts");
     ST(s, golf_rem); ST(s, lockaim_rem); ST(s, meter_rem); ST(s, cut_last_vbl); ST(s, cut_seen);
-    if (st_loading(s)) { cutp_n = 0; ca_n = 0; analog_want_prev = -1; }   /* the blend starts over from the next packet */
+    if (st_loading(s)) { memset(sfx_kv, 0, sizeof sfx_kv); cutp_n = 0; ca_n = 0; analog_want_prev = -1; }   /* the blend starts over from the next packet */
 }
