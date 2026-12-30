@@ -155,7 +155,31 @@ int rt_hook_800738f0(void) { static int in; return world_run(f_800738f0, &in); }
 int rt_hook_8007ab58(void) { if (in_arrow || !native_on()) return 0; in_arrow = 1; f_8007ab58(); in_arrow = 0; return 1; }
 int studio_obj_native(void) { return obj_native() != 0; }
 int rt_hook_800112a8(void) { static int in; if (!in && room_native()) return 1; return dcls_run(f_800112a8, &in, DCLS_ROOM); }
-int rt_hook_80032184(void) { static int in; return dcls_run(f_80032184, &in, DCLS_OBJ); }
+/* The crate Tommy carries (type 310, db 32) glowed in the dark, on the PS1 too: this draw hands an object's brightness (+0x3a, the
+   floor's light) on only if its type (0x800C7514, 56 bytes each) has flag 0x800, and the crate's has not. Its brightness is also the
+   one of the floor it started on. So: the flag is there while it is drawn, and in somebody's hands (holder+0x1c4, called from
+   80032b90, returns to 80032bac, r16 = holder) it takes the holder's brightness and keeps it when put down. At least 32, as the
+   game does for characters. A holder that blinks (obj+0 0x10, 8004cb94) is not followed. RUGRATS_BOXSHADE=0 = the game's own */
+#define BOX_TYPE 310
+static uint32_t box_lit(uint32_t obj) {   /* the type's flags to put back after the draw are at the address given, 0 = not a crate */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RUGRATS_BOXSHADE"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || mem_r16(obj + 0x86) != BOX_TYPE) return 0;
+    const uint32_t h = cpu.r[16], type = mem_r32(0x800C7514u) + 56 * BOX_TYPE;
+    if (cpu.r[31] == 0x80032bacu && mem_r32(h + 0x1c4) == obj && !(mem_r32(h) & 0x10)) mem_w8(obj + 0x3a, mem_r8(h + 0x3a));
+    if (mem_r8(obj + 0x3a) < 32) mem_w8(obj + 0x3a, 32);
+    return mem_r32(type) & 0x800 ? 0 : type;
+}
+int rt_hook_80032184(void) {
+    static int in;
+    const uint32_t type = in ? 0 : box_lit(cpu.r[4]);
+    if (!type) return dcls_run(f_80032184, &in, DCLS_OBJ);
+    const uint32_t fl = mem_r32(type);
+    mem_w32(type, fl | 0x800);
+    if (!dcls_run(f_80032184, &in, DCLS_OBJ)) { in = 1; f_80032184(); in = 0; }
+    mem_w32(type, fl);
+    return 1;
+}
 void fp_draw_set(uint32_t obj);   /* studio_opts.c: First Person Camera */
 /* Something carried (an animal of Round Up, holder+0x1c4) is placed at the holder's hands and drawn from inside the
    holder's draw (80032b90, returns to 80032bac), every frame. Its skeleton 8004be40 holds places in the world and is
