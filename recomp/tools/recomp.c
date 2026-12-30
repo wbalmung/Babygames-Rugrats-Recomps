@@ -245,6 +245,7 @@ static Hook STUDIO_HOOKS[] = {
     { 0x80098548u, "uses the frame counter's bit 3 as a clock: 30 Hz count at high fps" },
     { 0x80073f94u, "eye blink (Reptar 80075698): steps at the PS1's 30 Hz game rate" },
     { 0x80017f40u, "level loop: runs one level, returns the next (Level Select)" },
+    { 0x8001ff60u, "random generator seed (a0): the one at start takes real time, so the 25-lock door differs per game" },
     { 0x80019894u, "disc file reader (id in a0): RUGRATS_FILELOG / RUGRATS_FILESLOT (debug)" },
     { 0x80019b3cu, "disc file reader (id in a0): RUGRATS_FILELOG / RUGRATS_FILESLOT (debug)" },
     { 0x80019e8cu, "disc file reader (id in a0): RUGRATS_FILELOG / RUGRATS_FILESLOT (debug)" },

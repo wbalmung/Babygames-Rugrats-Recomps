@@ -11,6 +11,8 @@
 #include <string.h>
 #include "hw.h"
 #include "savestate.h"
+#include <time.h>
+#include "plat.h"
 
 void state_safe_point(void);
 
@@ -30,6 +32,28 @@ void hooks_vblank(void) {
         tr_ticks = tr_frames = 0;
     }
 }
+/* ---- random seed at start -------------------------------------------------------------------------------------
+   The game seeds its random generator (Mersenne Twister, 8001ff60(seed), draws 80020178) once, in 80017abc before the
+   title, from the console's hardware timers (800191e8), and the first draw % 25 picks the lock that opens the last door
+   (0x800C92B0 + 0x5c = object 0x352 + 0..24; kept in the memory card save). Here those timers read the same at every
+   start with Skip intro on, so every new game had the same lock. That one seed takes the PC's clock in.
+   RUGRATS_SEED=<number> = that seed, "game" = the game's own, "random" = random in a test too; scripted tests
+   (RUGRATS_TEST) keep the game's own, so that two runs compare. */
+#define RA_BOOT_SEED 0x80017e50u
+int rt_hook_8001ff60(void) {
+    if (cpu.r[31] != RA_BOOT_SEED) return 0;
+    const char *e = getenv("RUGRATS_SEED");
+    if (e ? !strcmp(e, "game") : getenv("RUGRATS_TEST") != NULL) return 0;
+    if (e && strcmp(e, "random")) cpu.r[4] = (uint32_t)strtoul(e, NULL, 0);
+    else {
+        uint64_t x = (uint64_t)time(NULL) * 0x9E3779B97F4A7C15u ^ (uint64_t)plat_ticks() ^ (uint64_t)cpu.r[4] << 32;
+        x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9u;   /* splitmix64: every bit of the clock reaches every bit of the seed */
+        x = (x ^ x >> 27) * 0x94D049BB133111EBu;
+        cpu.r[4] = (uint32_t)(x ^ x >> 31);
+    }
+    return 0;
+}
+
 /* ---- levels (F1 Debug > Level Select, RUGRATS_LSELSEQ) ------------------------------------------------------
    Main loop (in 80017abc): gp+0x10 = the level ("database") running; each pass v0 = 80016c54(gp+0x10) runs it and
    gp+0x10 = v0 (stops when < 0). Inside, the level loop 80017f40 sets gp+0x8ec = -1 and loops while it stays -1 (a

@@ -170,8 +170,30 @@ static uint32_t box_lit(uint32_t obj) {   /* the type's flags to put back after 
     if (mem_r8(obj + 0x3a) < 32) mem_w8(obj + 0x3a, 32);
     return mem_r32(type) & 0x800 ? 0 : type;
 }
+/* Show Correct Lock (hooks_lock_hint, F1 Debug, not saved; RUGRATS_LOCKHINT=1): on the lock screen of the last door the 24 locks
+   that do not open it are drawn dark. The locks are objects 0x352..0x36a (id at +0x38), the right one's id is at 0x800C92B0 + 0x5c
+   (see rt_hook_8001ff60); flag 0x4000 there = that door is still locked; gp+0xd70 = the lock screen's key counter, there only
+   while it is open. Dark = the object brightness of box_lit, for this draw only. */
+int hooks_lock_hint;
+static int lock_dark(uint32_t obj) {
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("RUGRATS_LOCKHINT"); env = e && atoi(e); }
+    if (!hooks_lock_hint && !env) return 0;
+    const uint32_t id = mem_r16(obj + 0x38);
+    if (id < 0x352 || id > 0x36a || !mem_r32(0x800C7EA8u) || !(mem_r32(0x800C92B0u) & 0x4000)) return 0;
+    { void rla_casual(const char *); rla_casual("debug"); }
+    return id != mem_r32(0x800C930Cu);
+}
 int rt_hook_80032184(void) {
     static int in;
+    if (!in && lock_dark(cpu.r[4])) {
+        const uint32_t obj = cpu.r[4], ty = mem_r32(0x800C7514u) + 56 * mem_r16(obj + 0x86), fl = mem_r32(ty);
+        const uint8_t lit = mem_r8(obj + 0x3a);
+        mem_w32(ty, fl | 0x800); mem_w8(obj + 0x3a, 64);
+        if (!dcls_run(f_80032184, &in, DCLS_OBJ)) { in = 1; f_80032184(); in = 0; }
+        mem_w32(ty, fl); mem_w8(obj + 0x3a, lit);
+        return 1;
+    }
     const uint32_t type = in ? 0 : box_lit(cpu.r[4]);
     if (!type) return dcls_run(f_80032184, &in, DCLS_OBJ);
     const uint32_t fl = mem_r32(type);

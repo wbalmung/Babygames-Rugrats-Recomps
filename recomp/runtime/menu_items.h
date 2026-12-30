@@ -98,6 +98,9 @@ int hooks_dbg_pieces(void), hooks_dbg_bars(void);
 void hooks_dbg_set_pieces(int n), hooks_dbg_set_bars(int n);
 static int dbg_pieces, dbg_bars;
 extern int hooks_freecam;   /* Debug Freecam (hooks.c), not saved */
+#ifdef GAME_STUDIO
+extern int hooks_lock_hint;   /* Debug Show Correct Lock (studio_render.c), not saved */
+#endif
 static int v_pieces[13], v_bars[100];
 static int dbg_ingame(void) { return hooks_level >= 1; }
 static void dbg_sync(void) {
@@ -346,6 +349,11 @@ static MenuItem menu_items[] = {
     { "Reptar bars", MI_CHOICE, &dbg_bars, v_bars, 100, NULL, NULL, show_bars, NULL, NULL, ap_bars,
       "Bars you are holding. No bar disappears from a level. At 15 or more the next bar you pick up earns a puzzle "
       "piece (under 12 pieces).", T_DEBUG },
+#endif
+#ifdef GAME_STUDIO
+    { "Show Correct Lock", MI_CHOICE, &hooks_lock_hint, v_bool, 2, off_on, NULL, NULL, NULL, NULL, NULL,
+      "Spoiler. On: on the last door's lock screen (25 locks) the lock that opens the door stays bright and the others "
+      "go dark. Off again at the next start.", T_DEBUG },
 #endif
     { "Freecam", MI_CHOICE, &hooks_freecam, v_bool, 2, off_on, NULL, NULL, NULL, NULL, NULL,
       "Detach the camera and fly through the level (the player stands still). Move: d-pad / left stick, look: right "

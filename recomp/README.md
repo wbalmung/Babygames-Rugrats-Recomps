@@ -1948,6 +1948,10 @@ on item byte +0xa9 via table `0x8001389c`; types 4 and 14 go to `8005199c`, whic
 (ra `800519a4`): program 15 tone 1, SPU 0x53ae0, a ~1.07 s rising chime. Swapping means changing a0 0x1c -> 0x1d in
 `rt_hook_8006f26c` for the bar call (ra `800517b0`). Clip: `build/cookie_sound.wav`.
 
+**Studio Tour: random seed at start** (`rt_hook_8001ff60` in `studio/studio_hooks.c`, no option): the game picks the one of 25 locks that opens its last door when it starts, from the PS1's hardware timers, and keeps it in the memory card save. Here those timers read the same at every start with Skip Intro on, so every new game had the same lock; the seed now takes the PC's clock in. Existing saves keep their lock. Scripted tests (`RUGRATS_TEST`) keep the game's own seed so that runs compare; `RUGRATS_SEED=<number>|game|random` chooses.
+
+**Studio Tour: Show Correct Lock** (F1 > Debug, `hooks_lock_hint`, `lock_dark` in `studio/studio_render.c`; off at every start, not in the ini or launcher, like Freecam): on the last door's lock screen the 24 locks that do not open it are drawn dark, all renderers. `RUGRATS_LOCKHINT=1` for tests.
+
 Pie gallery aim (Incident on Aisle 7, no option): left/right while aiming adds the same fixed +-25 nudge per game
 frame in `8005be24` (level 3 with flag 0x8 at 0x800C56A8). The PS1 runs that scene at ~17 game fps (PCSX-Redux),
 so the reticle turned ~440 units/s there but up to ~3600 at 144 fps here. The `8005be24` wrapper rescales it to
