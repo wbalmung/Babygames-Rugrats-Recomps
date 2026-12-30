@@ -723,6 +723,111 @@ static void tt_again(uint32_t node, uint32_t obj) {
         mem_w32(gp + TXT_N, n + 1); mem_w32(gp + TXT_USED, used + tt[i].len);
     }
 }
+/* Animals and other characters the game moves by itself (callback 8006d198: the rabbits and chicks of Round Up) drawn
+   smoothly between their updates (Reptar hooks.c cs_*). Movement, turning and animation all happen in the 1/30 s
+   callback, so at 120 fps they stood still on 3 frames of 4. Only what is DRAWN changes; the game never sees it:
+   - an_fire notes what a callback changed: position +0x18, the three angles +0x24, and the joints of the skeleton's
+     pose (*(obj+0x148) + 0x34 + 0x28 x joint: quaternion at +4, offset at +0x14; 8004be40 makes the world matrices).
+   - The draw 80032554 (an_on / an_off, studio_render.c) gets the way from the state before the last callback to the
+     one after it, by the ticks since: one step behind, along the real path. Everything is put back after it.
+   - Carried ones get the pose only: their place comes from the holder's hands every frame.
+   Jumps (over 1024 units, a quarter turn) stay jumps. Not in save states. RUGRATS_AISMOOTH=0 = off. */
+#define AN_CB 0x8006d198u
+#define AN_DRAW 0x80032554u
+#define AN_MAX 32
+#define AN_J 24          /* 8004be40 gives up at 35 joints with its two extra ones; the animals have 6 */
+#define AN_READY 0x1000000u   /* obj+0: skeleton worked out */
+static struct { uint32_t obj, model, pass; int nj; int32_t at, ft, dpos[3], dang[3], j0[AN_J][7]; } an[AN_MAX];
+static int an_n;
+static uint32_t an_pass;
+static int an_joints(uint32_t obj) {   /* 0 = not one of them */
+    if (mem_r32(obj + 0x40) != AN_CB || mem_r32(obj + 0x3c) != AN_DRAW || !mem_r32(obj + 0x14c)) return 0;
+    const uint32_t m = mem_r32(obj + 0x148);
+    if (m < 0x80000000u || m >= 0x80200000u) return 0;
+    const int n = (int16_t)mem_r16(m);
+    return n > 0 && n <= AN_J ? n : 0;
+}
+static uint32_t an_ja(uint32_t model, int j, int w) { return model + 0x34u + 0x28u * (uint32_t)j + 4u + 4u * (uint32_t)w; }
+static int an_find(uint32_t obj) { for (int i = 0; i < an_n; i++) if (an[i].obj == obj) return i; return -1; }
+static void an_before(uint32_t obj) {   /* its callback is about to run: the state it starts from */
+    const int nj = an_joints(obj);
+    int k = an_find(obj);
+    if (!nj) { if (k >= 0) an[k] = an[--an_n]; return; }
+    if (k < 0) { if (an_n == AN_MAX) return; k = an_n++; }
+    an[k].obj = obj; an[k].nj = nj; an[k].model = mem_r32(obj + 0x148); an[k].pass = 0;
+    for (int i = 0; i < 3; i++) { an[k].dpos[i] = (int32_t)mem_r32(obj + 0x18 + 4 * i); an[k].dang[i] = (int16_t)mem_r16(obj + 0x24 + 2 * i); }
+    for (int j = 0; j < nj; j++) for (int w = 0; w < 7; w++) an[k].j0[j][w] = (int32_t)mem_r32(an_ja(an[k].model, j, w));
+}
+static void an_after(uint32_t obj, int gone, uint32_t ft) {
+    const int k = an_find(obj);
+    if (k < 0) return;
+    if (gone || an_joints(obj) != an[k].nj || mem_r32(obj + 0x148) != an[k].model) { an[k] = an[--an_n]; return; }
+    int jump = 0;
+    for (int i = 0; i < 3; i++) {
+        an[k].dpos[i] = (int32_t)mem_r32(obj + 0x18 + 4 * i) - an[k].dpos[i];
+        if (abs(an[k].dpos[i]) > 1024) jump = 1;
+        const int32_t d = ((((int16_t)mem_r16(obj + 0x24 + 2 * i) - an[k].dang[i]) + 2048) & 4095) - 2048;
+        an[k].dang[i] = abs(d) > 1024 ? 0 : d;
+    }
+    if (jump) for (int i = 0; i < 3; i++) an[k].dpos[i] = 0;
+    an[k].ft = (int32_t)ft; an[k].at = 0; an[k].pass = an_pass;
+}
+static void an_between(uint32_t obj, uint32_t at) {   /* a frame without its callback */
+    const int k = an_find(obj);
+    if (k >= 0 && an[k].ft > 0) { an[k].at = (int32_t)at; an[k].pass = an_pass; }
+}
+static struct { int k; uint32_t flag, low; int32_t pos[3], j[AN_J][7]; uint16_t ang[3]; uint32_t bones[AN_J * 8]; } an_sv[2];
+void f_8004be40(void);
+static void an_skeleton(uint32_t obj, uint32_t bones, int paid) {
+    /* paid 0 = one the game would not have worked out: it takes none of its time (the frame's ticks and with them the
+       timers would shift) */
+    uint32_t save[32];
+    const __typeof__(cpu.cycles) cyc = cpu.cycles;
+    memcpy(save, cpu.r, sizeof save);
+    cpu.r[4] = obj; cpu.r[5] = bones;
+    f_8004be40();
+    memcpy(cpu.r, save, sizeof save);
+    if (!paid) cpu.cycles = cyc;
+}
+int an_on(uint32_t obj, int held) {   /* 1 = an_off(held) after the draw */
+    const int k = an_find(obj);
+    if (k < 0 || !an_pass || an[k].pass != an_pass || an_joints(obj) != an[k].nj || mem_r32(obj + 0x148) != an[k].model) return 0;
+    const int32_t ft = an[k].ft, f = an[k].at < ft ? an[k].at : ft;
+    if (ft <= 0 || f >= ft) return 0;
+    const uint32_t m = an[k].model, b = mem_r32(obj + 0x14c);
+    const int ready = (mem_r32(obj) & AN_READY) != 0;
+    if (!held && !ready) an_skeleton(obj, b, 1);   /* the game's own first: that is what stays in memory */
+    an_sv[held].k = k; an_sv[held].flag = mem_r32(obj) & AN_READY; an_sv[held].low = mem_r16(obj + 0x60);
+    for (int i = 0; i < an[k].nj * 8; i++) an_sv[held].bones[i] = mem_r32(b + 4 * i);
+    for (int i = 0; i < 3; i++) {
+        an_sv[held].pos[i] = (int32_t)mem_r32(obj + 0x18 + 4 * i); an_sv[held].ang[i] = mem_r16(obj + 0x24 + 2 * i);
+        if (held) continue;
+        mem_w32(obj + 0x18 + 4 * i, (uint32_t)(an_sv[held].pos[i] + an[k].dpos[i] * (f - ft) / ft));
+        mem_w16(obj + 0x24 + 2 * i, (uint32_t)((int16_t)an_sv[held].ang[i] + an[k].dang[i] * (f - ft) / ft));
+    }
+    for (int j = 0; j < an[k].nj; j++) {
+        int32_t *t1 = an_sv[held].j[j]; const int32_t *t0 = an[k].j0[j];
+        int64_t dot = 0;
+        for (int w = 0; w < 7; w++) { t1[w] = (int32_t)mem_r32(an_ja(m, j, w)); if (w < 4) dot += (int64_t)t0[w] * t1[w]; }
+        for (int w = 0; w < 7; w++) {   /* q and -q are the same turn; 80020b98 brings the length back to 1 */
+            const int64_t a = w < 4 && dot < 0 ? -(int64_t)t0[w] : t0[w];
+            mem_w32(an_ja(m, j, w), (uint32_t)(int32_t)(a + (t1[w] - a) * f / ft));
+        }
+    }
+    mem_w32(obj, mem_r32(obj) & ~AN_READY);
+    an_skeleton(obj, b, held && !ready);   /* leaves it ready: the draw takes it as it is */
+    return 1;
+}
+void an_off(int held) {
+    const int k = an_sv[held].k;
+    const uint32_t obj = an[k].obj, m = an[k].model, b = mem_r32(obj + 0x14c);
+    for (int j = 0; j < an[k].nj; j++) for (int w = 0; w < 7; w++) mem_w32(an_ja(m, j, w), (uint32_t)an_sv[held].j[j][w]);
+    if (held) return;
+    for (int i = 0; i < 3; i++) { mem_w32(obj + 0x18 + 4 * i, (uint32_t)an_sv[held].pos[i]); mem_w16(obj + 0x24 + 2 * i, an_sv[held].ang[i]); }
+    for (int i = 0; i < an[k].nj * 8; i++) mem_w32(b + 4 * i, an_sv[held].bones[i]);
+    mem_w16(obj + 0x60, an_sv[held].low);
+    mem_w32(obj, (mem_r32(obj) & ~AN_READY) | an_sv[held].flag);
+}
 /* Animals walk the way they face. 8006b968 turns the speed (+0x178; a pig: 2) by the facing (+0x24) and keeps whole
    numbers (+0x16c, x y z), so a slow animal's direction is one of 8: up to 45 degrees beside the way its body points,
    for as long as it walks. The PS1 game does the same. What moves it (800537cc) and what looks for walls ahead
@@ -782,6 +887,11 @@ static void timer_pass(void) {
     if (tlog < 0) tlog = getenv("RUGRATS_TIMERLOG") != NULL;
     static int text = -1;
     if (text < 0) { const char *e = getenv("RUGRATS_TIMERTEXT"); text = e ? atoi(e) != 0 : 1; }
+    static int ans = -1;
+    if (ans < 0) { const char *e = getenv("RUGRATS_AISMOOTH"); ans = e ? atoi(e) != 0 : 1; }
+    const int smooth = ans && ticks < 10;   /* a PS1 frame or longer: every frame has its callback */
+    if (!smooth) an_n = 0;
+    an_pass++;
     for (int i = 0; i < tt_n; i++) tt[i].seen = 0;
     int guard = 0;
     for (uint32_t node = mem_r32(gp + 0x3ec); node && guard < 4096; guard++) {
@@ -794,6 +904,7 @@ static void timer_pass(void) {
         if (cd > 0) {
             if (keep_n < TM_MAX) { keep_node[keep_n] = node; keep_t[keep_n] = at; keep_s[keep_n] = as; keep_n++; }
             if (tt_n) tt_again(node, mem_r32(node + 0x10));
+            if (an_n) an_between(mem_r32(node + 0x10), at);
             node = next;
             continue;
         }
@@ -805,9 +916,11 @@ static void timer_pass(void) {
             if (tlog) rt_logf("timer f%u node %08x obj %08x cb %08x period %d ticks %u\n", present_count, node, obj, cb, period, at);
             mem_w32(gp + GP_TICKS, at); mem_w32(gp + GP_SECS, as);
             const uint32_t text_from = mem_r32(gp + TXT_N);
+            if (smooth) an_before(obj);
             cpu.r[4] = obj;
             cpu.r[31] = 0x800665c4u;
             rt_dispatch(cb);
+            if (smooth) an_after(obj, (int32_t)cpu.r[2] < 0, at);
             if (tt_n) tt_drop(node);
             if (text && (int32_t)cpu.r[2] >= 0) tt_keep(node, obj, text_from);
             mem_w32(gp + GP_TICKS, ticks); mem_w32(gp + GP_SECS, secs);
@@ -825,7 +938,7 @@ static void timer_pass(void) {
 int rt_hook_80066550(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RUGRATS_TIMERSTEP"); on = e ? atoi(e) != 0 : 1; }
-    if (!on || !opt.fixed_timestep || !hooks_gameplay()) { tm_n = 0; tt_n = 0; return 0; }
+    if (!on || !opt.fixed_timestep || !hooks_gameplay()) { tm_n = 0; tt_n = 0; an_n = 0; return 0; }
     uint32_t save[32];
     memcpy(save, cpu.r, sizeof save);
     hooks_body_restore();   /* the ball's checks see its true position */
@@ -1120,7 +1233,7 @@ int rt_hook_80019b3c(void) { file_read(cpu.r[4], "read2"); return 0; }
 int rt_hook_80019e8c(void) { file_read(cpu.r[4], "read3"); return 0; }
 int rt_hook_8001a150(void) { file_read(cpu.r[4], "read4"); return 0; }
 
-void timer_state(StateIO *s) { ST(s, prox_acc); ST(s, tm_node); ST(s, tm_ticks); ST(s, tm_secs); ST(s, tm_n); if (st_loading(s)) tt_n = 0; }
+void timer_state(StateIO *s) { ST(s, prox_acc); ST(s, tm_node); ST(s, tm_ticks); ST(s, tm_secs); ST(s, tm_n); if (st_loading(s)) tt_n = an_n = 0; }
 
 /* ---- widescreen culling (Reptar hooks.c 8009fd08 / 80031834; opt.widecull) --------------------------------------
    The GTE squeezes x for 16:9, but two visibility tests project on the CPU and so culled against the 4:3 picture:

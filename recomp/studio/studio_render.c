@@ -214,13 +214,39 @@ static void held_pose(uint32_t obj) {
     if (on < 0) { const char *e = getenv("RUGRATS_HELDPOSE"); on = e ? atoi(e) != 0 : 1; }
     if (on && cpu.r[31] == 0x80032bacu) mem_w32(obj, mem_r32(obj) & ~0x1000000u);
 }
+int an_on(uint32_t obj, int held);   /* studio_hooks.c: animals drawn smoothly between their 1/30 s updates */
+void an_off(int held);
+static void an_log(uint32_t obj, int held) {   /* debug: RUGRATS_AISMOOTHLOG=1: where the parts were drawn (skeleton, world) */
+    static int lg = -1;
+    if (lg < 0) lg = getenv("RUGRATS_AISMOOTHLOG") != NULL;
+    if (!lg || mem_r32(obj + 0x40) != 0x8006d198u) return;
+    const uint32_t b = mem_r32(obj + 0x14c);
+    if (b) rt_logf("aidir f%u obj %08x flags %08x pos %d %d yaw %d want %d speed %d vel %d %d state %d anim %d\n", present_count, obj, mem_r32(obj),
+                   (int32_t)mem_r32(obj + 0x18), (int32_t)mem_r32(obj + 0x20), (int16_t)mem_r16(obj + 0x24), (int16_t)mem_r16(obj + 0x2c),
+                   (int32_t)mem_r32(obj + 0x178), (int32_t)mem_r32(obj + 0x16c), (int32_t)mem_r32(obj + 0x174), mem_r8(obj + 0x3d1), mem_r8(obj + 0x180));
+    if (b) rt_logf("aismooth f%u obj %08x held %d body %d %d %d part4 %d %d %d dir %d %d\n", present_count, obj, held, (int32_t)mem_r32(b + 0x14),
+                   (int32_t)mem_r32(b + 0x18), (int32_t)mem_r32(b + 0x1c), (int32_t)mem_r32(b + 0x94), (int32_t)mem_r32(b + 0x98),
+                   (int32_t)mem_r32(b + 0x9c), (int16_t)mem_r16(b + 0x80 + 6), (int16_t)mem_r16(b + 0x80 + 10));
+}
 int rt_hook_80032554(void) {
-    static int in;
-    held_pose(cpu.r[4]);
-    if (in) return 0;
+    static int in, in_held;
+    if (!in_held) held_pose(cpu.r[4]);
+    if (in) {
+        if (in_held || cpu.r[31] != 0x80032bacu) return 0;
+        const uint32_t held = cpu.r[4];
+        const int eased = an_on(held, 1);
+        in_held = 1; f_80032554(); in_held = 0;
+        an_log(held, 1);
+        if (eased) an_off(1);
+        return 1;
+    }
+    const uint32_t obj = cpu.r[4];
+    const int eased = an_on(obj, 0);
     fp_draw_set(cpu.r[4]);
     const int r = dcls_run(f_80032554, &in, DCLS_OBJ);
     if (!r) { in = 1; f_80032554(); in = 0; }
+    an_log(obj, 0);
+    if (eased) an_off(0);
     fp_draw_set(0);
     return 1;
 }
