@@ -45,9 +45,13 @@ static uint32_t obj_tint(uint32_t rgb, uint32_t k) {
 #define obj_tint(rgb, k) (rgb)
 #define OBJ_TINT(par) 0u
 #endif
+static void room_layers(int id, HwRoomVert *v, int n, const int *own, int faces, const uint8_t *twice);
 static int nroom_build(int id, uint32_t sec, uint32_t tex, uint32_t par) {
     (void)par;
     static HwRoomVert out[8192 * 3];
+    static int own[8192];
+    static uint8_t twice[4096];
+    int face = 0;
     const int nv = (int16_t)mem_r16(sec + 0x14);
     int n = 0, *rd = nroom[id].rd;
     rd[0] = 1024; rd[1] = 512; rd[2] = rd[3] = -1;
@@ -56,9 +60,10 @@ static int nroom_build(int id, uint32_t sec, uint32_t tex, uint32_t par) {
         if (type == 0xff) break;
         const int c = type == 97 ? 4 : 3;
         p += 4;
-        for (uint32_t f = 0; f < cnt; f++, p += 8) {
+        for (uint32_t f = 0; f < cnt; f++, p += 8, face++) {
             const uint32_t t = tex + 12 * (uint32_t)mem_r16(p + 4);
             uint32_t tw[3] = { mem_r32(t), mem_r32(t + 4), mem_r32(t + 8) };
+            twice[face] = mem_r16(p + 6) >> 9 & 1;
             if (!room_tex(par, tw)) continue;
             const uint32_t t0 = tw[0], t1 = tw[1], t2 = tw[2];
             const uint32_t uv[4] = { t0 & 0xffff, t1 & 0xffff, t2 & 0xffff, t2 >> 16 }, cl = t0 >> 16, pg = t1 >> 16;
@@ -86,10 +91,12 @@ static int nroom_build(int id, uint32_t sec, uint32_t tex, uint32_t par) {
             static const uint8_t ord[2][6] = { { 0, 1, 2, 1, 3, 2 }, { 0, 2, 1, 1, 2, 3 } };
             for (int s = 0; s <= (mem_r16(p + 6) >> 9 & 1); s++) for (int k = 0; k < (c == 4 ? 6 : 3); k++) {
                 if (n >= (int)(sizeof out / sizeof *out)) return 0;
+                own[n / 3] = face;
                 out[n++] = v[ord[s][k]];
             }
         }
     }
+    if (n > 0) room_layers(id, out, n, own, face, twice);
     return n > 0 && hw_room_set(id, out, n, 0, 0);
 }
 static const uint16_t *rp_ix; static int rp_n, rp_sub, rp_e1;   /* room_packet: the see-through faces of an object instead (obj_glass) */
@@ -112,6 +119,30 @@ static void room_packet_at(int key, int id, const float m[12], int two, const in
     mem_w32(par, k + 8);
 }
 static void room_packet(int id, const float m[12], int two, const int rd[4]) { room_packet_at(ROOM_KEY, id, m, two, rd); }
+#ifdef GAME_ROOM_AT
+/* Studio Tour: where two rooms meet, both hold the wall between them: the same faces, each with its own light. The game shows the
+   copy of the room it draws first (the same list slot: first in = on top). Here rounding chose, per pixel and per frame: the
+   GTE rounds the place of each room to whole units. So: the place without rounding (Reptar: exact_mat in hooks.c), and each further
+   room of a view 1/4096 of its distance further away. All of the matrix is scaled, so nothing moves on the screen.
+   RUGRATS_ROOMTWINS=0 = off */
+int gte_exact(const double r[9], const double t[3]);
+static float room_twins(void) {
+    static int on = -1, n;
+    static uint32_t frame, cam, at;
+    if (on < 0) { const char *e = getenv("RUGRATS_ROOMTWINS"); on = e ? atoi(e) != 0 : 1; }
+    if (!on) return 1;
+    const uint32_t c = GAME_ROOM_CAM, a = GAME_ROOM_AT;
+    if (frame != present_count || cam != c) { frame = present_count; cam = c; at = a; n = 0; }
+    else if (at != a) { at = a; n++; }
+    double r[9], t[3] = { 0, 0, 0 };
+    for (int i = 0; i < 9; i++) {
+        r[i] = (int16_t)mem_r16(c + 0x20 + 2 * (uint32_t)i);
+        t[i / 3] += r[i] * (int32_t)(mem_r32(a + 4 * (uint32_t)(i % 3)) - mem_r32(c + 0x14 + 4 * (uint32_t)(i % 3))) / 4096;
+    }
+    gte_exact(r, t);   /* (refused if it is not the transform in the GTE) */
+    return 1 + (float)n / 4096;
+}
+#endif
 static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 ordering table, a2 draw parameters, a3 its bits in use */
     const uint32_t sec = cpu.r[4], par = cpu.r[6];
     if (!opt.native_rooms || cpu.r[31] != GAME_ROOM_RA || !sec || !opt.depthfix || !gpu_hw_on() || !hw_room_on()) return 0;
@@ -168,11 +199,17 @@ static int room_native(void) {    /* 1 = done; args as 80010e14: a0 piece, a1 or
     gte_world_n += (uint32_t)nv;   /* still a frame that shows the 3D world (hw.c layer_note): else no object is depth tested */
     double ox, oy, h, w, r[9], t[3];
     float m[12];
+#ifdef GAME_ROOM_AT
+    const float further = room_twins();
+#endif
     gte_proj_params(&ox, &oy, &h, &w); gte_cam(r, t);
     for (int j = 0; j < 4; j++) {
         const double x = j < 3 ? r[j] / 4096 : t[0], y = j < 3 ? r[3 + j] / 4096 : t[1], z = j < 3 ? r[6 + j] / 4096 : t[2];
         m[j] = (float)(h * w * x + ox * z); m[4 + j] = (float)(h * y + oy * z); m[8 + j] = (float)z;
     }
+#ifdef GAME_ROOM_AT
+    for (int j = 0; j < 12; j++) m[j] *= further;
+#endif
     room_packet(id, m, gte_backface_frame == present_count, nroom[id].rd);
     return 1;
 }
@@ -270,6 +307,19 @@ static int nobj_layers(HwRoomVert *v, int n, const int *own, int faces, const in
         for (int j = 0; j < 3; j++) { q[j].x += (float)(l * x / d * NOBJ_OUT); q[j].y += (float)(l * y / d * NOBJ_OUT); q[j].z += (float)(l * z / d * NOBJ_OUT); }
     }
     return top;
+}
+/* Rooms have such faces too (Studio Tour: planks on the wall of the barn, both exactly in one plane: they cut through each other).
+   Colours change often (lamps), the shape does not: a piece without any is looked through once. RUGRATS_ROOMLAYERS=0 = off */
+static void room_layers(int id, HwRoomVert *v, int n, const int *own, int faces, const uint8_t *twice) {
+    static int on = -1;
+    static uint64_t none[NROOM_N];   /* the shape that had none */
+    static const int8_t pri[NOBJ_FACES];
+    if (on < 0) { const char *e = getenv("RUGRATS_ROOMLAYERS"); on = e ? atoi(e) != 0 : 1; }
+    if (!on || faces > NOBJ_FACES || n > NOBJ_FACES * 4 * 3) return;
+    uint64_t h = nroom_mix(1, (uint32_t)n);
+    for (int i = 0; i < n; i++) h = nroom_mix(nroom_mix(h, (uint32_t)(int32_t)v[i].x << 16 | ((uint32_t)(int32_t)v[i].y & 0xffff)), (uint32_t)(int32_t)v[i].z);
+    if (none[id] == h) return;
+    if (!nobj_layers(v, n, own, faces, pri, twice)) none[id] = h;
 }
 static int glass_native(void) {   /* see-through faces too (RUGRATS_NATIVEGLASS=0: the game draws them) */
     static int on = -1;
@@ -621,13 +671,21 @@ static int obj_native(void) {     /* 1 = done; 2 = but for the see-through faces
         if (lg) rt_logf("f%u native objects: %08x left to the game: parameters %08x %08x\n", present_count, m, m48, m4c);
         return 0;
     }
-    int k = -1;
-    for (uint32_t i = 0, a = m * 2654435761u >> 21; i < 64 && k < 0; i++) {
+    /* One slot per model and look (mod: Studio Tour's brightness too, any of 4096 steps, so a level with animals walking in and out
+       of the shade fills the table in half a minute). None free among 64: the one longest out of use. Taking a fixed one gave
+       pieces drawn in the same frame each other's shape (Tommy with a chick for a head) or brightness */
+    int k = -1, old = -1;
+    for (uint32_t i = 0, a = (m ^ mod * 0x9E3779B1u) * 2654435761u >> 21; i < 64 && k < 0; i++) {
         const int j = (int)((a + i) & (NOBJ_N - 1));
         if (nobj[j].addr == m && nobj[j].mod == mod) k = j;
-        else if (!nobj[j].addr) { nobj[j].addr = m; nobj[j].mod = mod; nobj[j].state = 0; nobj[j].frame = present_count - 1; k = j; }
+        else if (!nobj[j].addr) { old = j; break; }
+        else if (old < 0 || present_count - nobj[j].frame > present_count - nobj[old].frame) old = j;
     }
-    if (k < 0) { k = (int)(m * 2654435761u >> 21); nobj[k].addr = m; nobj[k].mod = mod; nobj[k].state = 0; nobj[k].frame = present_count - 1; }
+    if (k < 0) {
+        k = old;
+        if (lg && nobj[k].addr && present_count - nobj[k].frame < 4) rt_logf("f%u native objects: %08x takes a slot in use\n", present_count, m);
+        nobj[k].addr = m; nobj[k].mod = mod; nobj[k].state = 0; nobj[k].builds = 0; nobj[k].held = 0; nobj[k].frame = present_count - 1;
+    }
     if (nobj[k].frame != present_count || !nobj[k].state) {   /* its content, once per frame */
         const int nv = (int16_t)mem_r16(m + GAME_MODEL_NV);
         const uint32_t vt = mem_r32(m + 0x14), ct = mem_r32(m + 0x18);

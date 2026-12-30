@@ -41,6 +41,8 @@
 #define GAME_OT 0x800D1C18u
 #define GAME_PKT 0x800E1D90u
 #define GAME_ROOM_RA 0x80034AC8u
+#define GAME_ROOM_CAM cpu.r[22]                                /* there (800348f4): the camera, */
+#define GAME_ROOM_AT (mem_r32(0x800C7B5Cu) + cpu.r[19])        /* the room; its origin comes first */
 #define GAME_BONE_RA 0x80032ACCu
 #define GAME_ICON_RA 1u   /* not found yet */
 #define GAME_PKT_WRAP 0x800112a4u
