@@ -180,6 +180,9 @@ void config_load(void) {
     if (opt.aa < 0 || opt.aa > 2) opt.aa = 1;
     opt.aniso = ini_int("video", "aniso", 16);   /* 1 off, 2 / 4 / 8 / 16 (default) */
     if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 16;
+    opt.vr = ini_int("video", "vr_test", 0);   /* 0 off (default), 1 side by side, 2 and the head turns */
+    if (opt.vr < 0 || opt.vr > 2) opt.vr = 0;
+    opt.vr_cull = 1;
     opt.ao = ini_int("video", "ao", 0);   /* 0 off (default), 1 soft, 2 strong */
     if (opt.ao < 0 || opt.ao > 2) opt.ao = 0;
     opt.msaa = ini_int("video", "msaa", 1);   /* 1 off (default), 2 / 4 / 8 */
@@ -271,12 +274,36 @@ void config_load(void) {
     opt.dither = ini_int("video", "dither", 1);
     if (opt.dither < 0 || opt.dither > 2) opt.dither = 1;
     opt.scale = ini_int("video", "scale", 3);
-    opt.fps = ini_int("video", "fps", 60);
-    if (opt.fps < 30) opt.fps = 30;
-    if (opt.fps > 360) opt.fps = 360;
+    opt.fps_row = ini_int("video", "fps", 60);   /* 0 = match the display */
+    if (opt.fps_row && opt.fps_row < 30) opt.fps_row = 30;
+    if (opt.fps_row > 360) opt.fps_row = 360;
+    fps_apply(0);   /* the host calls it again once it knows the display */
     opt.overclock = ini_int("video", "overclock", 4);
     opt.fixed_timestep = ini_int("video", "realtime_step", 1);
     if (opt.scale < 1) opt.scale = 1;
+}
+
+/* Match display: 59.94 Hz modes come as 59 / 119 / 143 / 164 from Windows, and the pacing clock already runs at
+   rate / 1.001 (NTSC), so those count as 60 / 120 / 144 / 165. Displays above 360 Hz get an even share (480 -> 240). */
+int fps_apply(int hz) {
+    int f = opt.fps_row;
+    if (f <= 0) {
+        if (hz > 0 && ((hz + 1) % 60 == 0 || hz == 74 || hz == 99 || hz == 143 || hz == 164)) hz++;
+        f = hz < 30 ? 60 : hz;
+        for (int d = 2; f > 360; d++) f = hz / d;
+    }
+    const int changed = f != opt.fps;
+    opt.fps = f;
+    return changed;
+}
+
+void fps_cycle(int hz) {
+    static const int rates[] = { 0, 60, 75, 100, 120, 144, 150, 165, 240 };
+    const int n = (int)(sizeof rates / sizeof *rates);
+    int i = 0;
+    while (i < n && rates[i] != opt.fps_row) i++;
+    opt.fps_row = rates[(i + 1) % n];
+    fps_apply(hz);
 }
 
 int fs_ini = -1;
@@ -329,7 +356,7 @@ void config_env(void) {
         opt.fullscreen = 1;
         rt_logf("fullscreen: RecompLauncher Big Picture mode (the ini keeps fullscreen=0)\n");
     }
-    if ((e = getenv("RUGRATS_FPS"))) opt.fps = atoi(e);
+    if ((e = getenv("RUGRATS_FPS"))) { opt.fps_row = atoi(e); fps_apply(0); }
     if ((e = getenv("RUGRATS_OC"))) opt.overclock = atoi(e);
     if ((e = getenv("RUGRATS_STEP"))) opt.fixed_timestep = atoi(e);
     if ((e = getenv("RUGRATS_RES"))) opt.internal = atoi(e);
@@ -349,6 +376,8 @@ void config_env(void) {
     if ((e = getenv("RUGRATS_NATIVEROOMS"))) opt.native_rooms = atoi(e) != 0;
     opt.renderer_row = !opt.renderer ? 0 : opt.native_rooms ? 2 : 1;
     if ((e = getenv("RUGRATS_MSAA"))) { opt.msaa = atoi(e); if (opt.msaa < 1 || opt.msaa > 8) opt.msaa = 1; }
+    if ((e = getenv("RUGRATS_VR"))) { opt.vr = atoi(e); if (opt.vr < 0 || opt.vr > 2) opt.vr = 0; }
+    if ((e = getenv("RUGRATS_VRCULL"))) opt.vr_cull = atoi(e) != 0;
     if ((e = getenv("RUGRATS_AO"))) { opt.ao = atoi(e); if (opt.ao < 0 || opt.ao > 2) opt.ao = 0; }
     if ((e = getenv("RUGRATS_ANISO"))) { opt.aniso = atoi(e); if (opt.aniso < 1 || opt.aniso > 16) opt.aniso = 1; }
     if ((e = getenv("RUGRATS_AA"))) { opt.aa = atoi(e); if (opt.aa < 0 || opt.aa > 2) opt.aa = 1; }

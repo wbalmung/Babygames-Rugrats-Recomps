@@ -40,7 +40,7 @@ Needs Python 3 and clang (llvm-mingw). No downloads.
 | F5 / F7 | quick save / quick load (slot 1-4; also in the F1 menu for pads) |
 | F6 | next quick save slot |
 | F9 | toggle widescreen (off, and back to the shape it had) |
-| F8 | cycle frame rate (60/75/100/120/144/150/240) |
+| F8 | cycle frame rate (match display/60/75/100/120/144/150/165/240) |
 | F11, Alt+Enter | fullscreen (Esc no longer leaves fullscreen) |
 | Esc | quit, after a "Quit Rugrats?" Yes/No prompt (No is pre-selected; game paused while it shows). The F1 menu's Quit game row uses the same prompt. Test: `RUGRATS_MENU=<frame> RUGRATS_MENU_ESC=1` (cancel) / `=2` (quit) |
 | Tab (hold) | fast forward |
@@ -174,6 +174,9 @@ test on a real graphics card (only a virtual machine so far).
 ## High frame rate
 
 Set `fps=` in `rugrats.ini` (or press F8). Gameplay runs at that rate at correct game speed.
+`fps=0` (menu: Match display) follows the refresh rate of the screen the window is on, also when the window moves to
+another screen or the refresh changes. 59.94 Hz style modes count as 60 / 120 / 144; above 360 Hz it uses an even
+share of the refresh (480 Hz: 240); 60 if the refresh is unknown.
 
 How it works (`runtime/hooks.c`):
 - Presentation has its own clock; the 60 Hz vblank interrupt (music, callbacks, counters) is untouched.

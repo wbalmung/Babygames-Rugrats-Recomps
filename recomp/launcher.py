@@ -216,7 +216,7 @@ stretch2d=1
 ; window size = multiple of 320x240
 scale=3
 fullscreen=0
-; gameplay frame rate. 60/75/100/150 are perfectly even.
+; gameplay frame rate, 0 = match the display. 60/75/100/150 are perfectly even.
 fps=60
 vsync=1
 ; internal resolution 1..9 (4 is about 1080p, 9 is 4K)
@@ -264,8 +264,8 @@ SETTINGS = [
      "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9)."),
     ("Display", "Stretch 2D", "video", "stretch2d", 1, BOOL, OFF_ON,
      "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer)."),
-    ("Display", "Frame rate", "video", "fps", 60, [60, 75, 100, 120, 144, 150, 165, 240], lambda v: f"{v} fps",
-     "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion."),
+    ("Display", "Frame rate", "video", "fps", 60, [0, 60, 75, 100, 120, 144, 150, 165, 240], lambda v: f"{v} fps" if v else "Match display",
+     "Gameplay frame rate. Match display follows your screen's refresh rate. 60, 75, 100 and 150 give perfectly even motion."),
     ("Display", "VSync", "video", "vsync", 1, BOOL, OFF_ON,
      "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync."),
     ("Video", "Internal resolution", "video", "internal", 2, list(range(1, 10)), _res,
@@ -489,7 +489,7 @@ widescreen=1
 ; window size = multiple of 320x240
 scale=3
 fullscreen=0
-; gameplay frame rate. 60/75/100/150 are perfectly even.
+; gameplay frame rate, 0 = match the display. 60/75/100/150 are perfectly even.
 fps=60
 vsync=1
 ; internal resolution 1..9 (4 is about 1080p, 9 is 4K)
@@ -599,6 +599,9 @@ def value_text(row, v):
     return str(v)
 
 
+MENU_ONLY = {("video", "vr_test")}   # an experiment: only on the F1 menu's Debug page
+
+
 def check_table():
     """Compare SETTINGS with the ini keys of menu_items[] in runtime/menu_items.h (shared by every host)."""
     src = open(os.path.join(HERE, "runtime", "menu_items.h"), encoding="utf-8").read()
@@ -609,7 +612,7 @@ def check_table():
     raw = src[start:src.index("\n};", start)]
     raw = re.sub(r"#ifdef __ANDROID__\n.*?#else\n(.*?)#endif\n", r"\1", raw, flags=re.S)   # the PC branch
     for g, keep in ((REPTAR_G, studio_rows(body, False)), (STUDIO_G, studio_rows(raw))):
-        game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', keep))
+        game = set(re.findall(r'"(video|audio|input|game|discord|textures)",\s*"(\w+)"', keep)) - MENU_ONLY
         mine = {(r[2], r[3]) for r in g.settings}
         for s, k in sorted(game - mine):
             print(f"{g.title}: missing in launcher: [{s}] {k}")
@@ -629,7 +632,7 @@ def studio_rows(body, studio=True):
         t = line.strip()
         if t.startswith("#if"):
             studio = "GAME_STUDIO" in t
-            neg = t.startswith("#ifndef") or "!defined GAME_STUDIO" in t
+            neg = t.startswith("#ifndef") or re.search(r"!\s*defined\s*\(?\s*GAME_STUDIO", t) is not None
             stack.append((studio, studio and (neg if studio_build else not neg)))
         elif t.startswith("#else"):
             if stack and stack[-1][0]:

@@ -160,27 +160,29 @@ int hw_room_set(int id, const HwRoomVert *v, int n, int nback, int nglass) {
     rooms[id].n = n; rooms[id].nback = nback; rooms[id].nglass = nglass;
     return 1;
 }
+static void room_eye(const float m[12], float e[4]) {   /* the eye: where all three rows of the matrix are 0 */
+    double d[4];
+    for (int c = 0; c < 4; c++) {
+        int q[3], n = 0;
+        for (int j = 0; j < 4; j++) if (j != c) q[n++] = j;
+        const float *A = m, *B = m + 4, *C = m + 8;
+        d[c] = (double)A[q[0]] * ((double)B[q[1]] * C[q[2]] - (double)B[q[2]] * C[q[1]]) - (double)A[q[1]] * ((double)B[q[0]] * C[q[2]] - (double)B[q[2]] * C[q[0]])
+             + (double)A[q[2]] * ((double)B[q[0]] * C[q[1]] - (double)B[q[1]] * C[q[0]]);
+        if (!(c & 1)) d[c] = -d[c];
+    }
+    const double ad = d[3] < 0 ? -d[3] : d[3], s = ad > 1e-12 ? ad : 1;
+    for (int c = 0; c < 4; c++) e[c] = (float)(d[c] / s);
+}
+extern float hw_pj[4];   /* vr.h */
 static int glass_i, glass_c, glass_s;                  /* hw_glass_add -> hw_room_add */
 void hw_room_add(int id, const float m[12], uint32_t flags, uint32_t tpw, int twosided, int cx0, int cy0, int cx1, int cy1) {
     if (!S || !ng_depth() || id < 0 || id >= HW_ROOMS || !rooms[id].b) return;
     if (ninst >= INST_MAX || nverts + 6 > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
     insts[ninst].flags[0] = flags; insts[ninst].flags[1] = tpw; insts[ninst].id = id; insts[ninst].room = 1 + twosided;
-    insts[ninst].fresh = zr_new; zr_new = 0;
+    insts[ninst].fresh = zr_new; zr_new = 0; memcpy(insts[ninst].pj, hw_pj, sizeof hw_pj);
     insts[ninst].gi = glass_i; insts[ninst].gn = glass_c; insts[ninst].gsub = glass_s;
-    {   /* the eye: where all three rows of the matrix are 0 */
-        double d[4];
-        for (int c = 0; c < 4; c++) {
-            int q[3], n = 0;
-            for (int j = 0; j < 4; j++) if (j != c) q[n++] = j;
-            const float *A = m, *B = m + 4, *C = m + 8;
-            d[c] = (double)A[q[0]] * ((double)B[q[1]] * C[q[2]] - (double)B[q[2]] * C[q[1]]) - (double)A[q[1]] * ((double)B[q[0]] * C[q[2]] - (double)B[q[2]] * C[q[0]])
-                 + (double)A[q[2]] * ((double)B[q[0]] * C[q[1]] - (double)B[q[1]] * C[q[0]]);
-            if (!(c & 1)) d[c] = -d[c];
-        }
-        const double ad = d[3] < 0 ? -d[3] : d[3], s = ad > 1e-12 ? ad : 1;
-        for (int c = 0; c < 4; c++) insts[ninst].eye[c] = (float)(d[c] / s);
-    }
+    room_eye(m, insts[ninst].eye);
     HwVert q[6];   /* cover: the whole drawing area (keeps the draws in order; never drawn itself) */
     memset(q, 0, sizeof q);
     static const uint8_t ix[6] = { 0, 1, 2, 1, 3, 2 };
@@ -229,7 +231,7 @@ void hw_loose_add(const float m[12], uint32_t flags, uint32_t tpw, const HwRoomV
     loose_put(v, n);
     memcpy(insts[ninst].m, mm, sizeof mm); memset(insts[ninst].eye, 0, sizeof insts[ninst].eye);
     insts[ninst].flags[0] = flags; insts[ninst].flags[1] = tpw; insts[ninst].id = -1; insts[ninst].room = room;
-    insts[ninst].fresh = zr_new; zr_new = 0;
+    insts[ninst].fresh = zr_new; zr_new = 0; memcpy(insts[ninst].pj, hw_pj, sizeof hw_pj);
     insts[ninst].gi = nloose; insts[ninst].gn = n; insts[ninst].gsub = sub; insts[ninst].nearer = nearer;
     nloose += n;
     HwVert q[6];

@@ -450,7 +450,7 @@ static void ap_window(void) {
 #ifndef __ANDROID__
 static void ap_fs(void) { set_fullscreen(want_fs); opt.fullscreen = want_fs; }
 #endif
-static void ap_title(void) { update_title(); }
+static void ap_fps(void) { fps_apply(display_hz); update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; opt_depthfix(); ap_res(); }
 static void show_vsync(int v, char *out, int n) {
@@ -1762,6 +1762,7 @@ static void query_hz(void) {
     int hz = m ? (int)(m->refresh_rate + 0.5f) : 0;
     if (hz != display_hz) rt_logf("display: %d Hz\n", hz);
     display_hz = hz;
+    if (fps_apply(hz)) rt_logf("fps: matching the display, %d\n", opt.fps);   /* the title updates every frame */
 }
 
 static void window_size(int *w, int *h) {
@@ -1825,11 +1826,10 @@ static void on_key(const SDL_KeyboardEvent *k) {
         return;
     }
     if (c == SDLK_F8) {   /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-        static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
-        const int n = (int)(sizeof rates / sizeof *rates);
-        int i = 0;
-        while (i < n && rates[i] != opt.fps) i++;
-        opt.fps = rates[(i + 1) % n];
+        char b[64];
+        fps_cycle(display_hz);
+        snprintf(b, sizeof b, opt.fps_row ? "Frame rate: %d fps" : "Frame rate: match display (%d fps)", opt.fps);
+        say(b);
         return;
     }
     if (c == SDLK_ESCAPE) {   /* no Yes/No prompt yet: a second Esc within 2 s quits */

@@ -2,7 +2,7 @@
    offer the same settings with the same labels, values, ini keys and hints. Not an ordinary header: a host includes it
    once, where the table belongs, after defining what the rows call that differs per host:
      int want_fs, show_fps, state_slot; const char *const rend_names[2];
-     void ap_window(void), ap_fs(void), ap_title(void), ap_res(void), show_vsync(int, char *, int);
+     void ap_window(void), ap_fs(void), ap_fps(void), ap_res(void), show_vsync(int, char *, int);
      void ac_resume(void), ac_levels(void), ac_mods(void), ac_binds(void), ac_qsave(void), ac_qload(void), ac_quit(void);
    MENU_NO_WINDOW leaves out Window size and Fullscreen, MENU_NO_DISCORD the Discord row (Android).
    To add a setting, add a row to menu_items[]. lvl_list[] is the Level Select list (Debug page). */
@@ -36,6 +36,9 @@ static const char *const aa_names[] = { "Off", "Downsample", "Downsample + FXAA"
 static const int v_aa[] = { 0, 1, 2 };
 static const char *const aniso_names[] = { "Off", "2x", "4x", "8x", "16x" };
 static const int v_aniso[] = { 1, 2, 4, 8, 16 };
+#if defined(PLAT_D3D11) && !defined(GAME_STUDIO)
+static const char *const vr_names[] = { "Off", "Side by side", "Auto look" };
+#endif
 static const char *const ao_names[] = { "Off", "Soft", "Strong" };
 static const char *const msaa_names[] = { "Off", "2x", "4x", "8x" };
 static const int v_msaa[] = { 1, 2, 4, 8 };
@@ -67,7 +70,10 @@ static void show_ra(int v, char *out, int n) { (void)v; ra_status(out, n); }
 static const int v_ws[] = { WS_OFF, WS_16_9, WS_21_9, WS_FILL };
 static const char *const ws_names[] = { "Off", "16:9", "21:9", "Fill screen" };
 static const int v_scale[] = { 1, 2, 3, 4, 5, 6 };
-static const int v_fps[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
+static const int v_fps[] = { 0, 60, 75, 100, 120, 144, 150, 165, 240 };
+static void show_fps_row(int v, char *out, int n) {
+    if (v > 0) snprintf(out, n, "%d fps", v); else snprintf(out, n, "Match display (%d)", opt.fps);
+}
 static const int v_vol[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
 static const int v_oc[] = { 1, 2, 3, 4, 6, 8 };
 static const int v_res[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
@@ -133,8 +139,8 @@ static MenuItem menu_items[] = {
       "Stretch 2D picks how menus, HUD and text are shown (Off looks best at 21:9).", T_DISPLAY },
     { "Stretch 2D", MI_CHOICE, &opt.stretch2d, v_bool, 2, off_on, NULL, NULL, "video", "stretch2d", NULL,
       "On: menus, HUD and text fill the wide screen (stretched). Off: they keep their original 4:3 shape, centred (GPU renderer).", T_DISPLAY },
-    { "Frame rate", MI_CHOICE, &opt.fps, v_fps, 7, NULL, "%d fps", NULL, "video", "fps", ap_title,
-      "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion.", T_DISPLAY },
+    { "Frame rate", MI_CHOICE, &opt.fps_row, v_fps, 8, NULL, NULL, show_fps_row, "video", "fps", ap_fps,
+      "Gameplay frame rate. Match display follows your screen's refresh rate. 60, 75, 100 and 150 give perfectly even motion.", T_DISPLAY },
     { "VSync", MI_CHOICE, &opt.vsync, v_bool, 2, NULL, NULL, show_vsync, "video", "vsync", NULL,
       "On: no tearing; locks to the display when it runs at the frame rate. Off: lowest lag, G-Sync/FreeSync.", T_DISPLAY },
     { "Internal resolution", MI_CHOICE, &opt.internal, v_res, 9, NULL, NULL, show_res, "video", "internal", ap_res,
@@ -349,6 +355,11 @@ static MenuItem menu_items[] = {
     { "Reptar bars", MI_CHOICE, &dbg_bars, v_bars, 100, NULL, NULL, show_bars, NULL, NULL, ap_bars,
       "Bars you are holding. No bar disappears from a level. At 15 or more the next bar you pick up earns a puzzle "
       "piece (under 12 pieces).", T_DEBUG },
+#endif
+#if defined(PLAT_D3D11) && !defined(GAME_STUDIO)
+    { "VR test", MI_CHOICE, &opt.vr, v_aa, 3, vr_names, NULL, NULL, "video", "vr_test", NULL,
+      "Experiment, no headset needed: both eyes side by side. Turn the head with Num 4 6 8 2, Num 5 looks ahead again; "
+      "Auto look turns it by itself. Needs Renderer: GPU (native).", T_DEBUG },
 #endif
 #ifdef GAME_STUDIO
     { "Show Correct Lock", MI_CHOICE, &hooks_lock_hint, v_bool, 2, off_on, NULL, NULL, NULL, NULL, NULL,

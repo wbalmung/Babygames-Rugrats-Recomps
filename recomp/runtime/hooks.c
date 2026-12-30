@@ -697,6 +697,22 @@ static int lw_room_seen(uint32_t cur, int nb, int from, uint32_t rect, int ahead
     }
     return 0;
 }
+int vr_want(void);
+/* VR test: doorways out of the game's view pass too while the room behind them is within VR_NEAR units of the eye, with the whole
+   screen as their rect. At most VR_ROOMS a frame: the game's list of rooms holds 98 (see LOWWALLBOX below) */
+static void vr_portal(uint32_t parent, uint32_t out, int nb) {
+    enum { VR_ROOMS = 40 };
+    static double near2 = -1;
+    static uint32_t frame, n;
+    if (near2 < 0) { const char *e = getenv("RUGRATS_VRROOMS"); near2 = e ? atof(e) : 60000; near2 *= near2; }
+    if (frame != present_count) { frame = present_count; n = 0; }
+    if (nb < 0 || parent == out) return;
+    if (n < VR_ROOMS && pkt_rooms_ok() && (cpu.r[2] || vd_dist2(nb) <= near2)) {
+        cpu.r[2] = 1;
+        for (uint32_t i = 0; i < 8; i += 2) mem_w16(out + i, mem_r16(0x800C4A00u + i));
+    }
+    if (cpu.r[2]) n++;
+}
 int rt_hook_80033278(void) {
     static int pad = -1, all = -1, lg = -1, maxa;
     int in = portal_in;
@@ -947,6 +963,7 @@ int rt_hook_80033278(void) {
            balcony sections step out came out as black bars that blinked as the camera bobbed (user, 2026-11-14). */
         if (bfall && hooks_gap_level()) gte_backface_frame = present_count;
     }
+    if (opt.vr_cull && vr_want()) vr_portal(r, out, vd_nb);
     if (lg)
         rt_logf("f%u portal %08x parent %08x %d,%d %dx%d%s -> %d out %08x %d,%d %dx%d\n", present_count, portal, r, (int16_t)s0,
                 (int16_t)s1, (int16_t)s2, (int16_t)s3, use ? " padded" : "", (int)cpu.r[2], out, (int16_t)mem_r16(out),
@@ -1007,6 +1024,10 @@ static int sphere_outside(double x, double y, double z, double r, double h, doub
     return px - x1 * z > r * sqrt(kx * kx + x1 * x1) || rx0 * z - px > r * sqrt(kx * kx + rx0 * rx0) ||
            py - y1 * z > r * sqrt(ky * ky + y1 * y1) || ry0 * z - py > r * sqrt(ky * ky + ry0 * ry0);
 }
+/* VR test (vr.h): the head looks where the game's camera does not, so what the game leaves out beside and behind its own view is
+   drawn as well: every object of the rooms drawn, every piece of those rooms, and the rooms around (rt_hook_80033278). */
+int vr_want(void);
+static int vr_wide(void) { return opt.vr_cull && vr_want(); }
 static uint32_t occl_still_obj;   /* object being drawn when it is a still prop, else 0 (dcls_run) */
 int rt_hook_80031834(void) {
     int32_t z = (int32_t)gte_read(39), x = (int32_t)gte_read(37), y = (int32_t)gte_read(38);
@@ -1023,6 +1044,7 @@ int rt_hook_80031834(void) {
         const int db = (int)mem_r32(0x800C5678u);
         if (db == 12 || db == 13 || db == 15 || db == 18 || db == 20) return 1;
     }
+    if (vr_wide() && !(cpu.r[31] == 0x80031c9cu && cutscene_prop(cpu.r[16]))) { cpu.r[2] = 1; return 1; }
     if (z < -r) return 1;                               /* behind the camera */
     if (z < r) { cpu.r[2] = 1; return 1; }              /* touches the camera plane: draw */
     int32_t sx = div_trunc((int32_t)((uint32_t)x * (uint32_t)h), z);
@@ -5411,6 +5433,7 @@ int rt_hook_8001f0ac(void) {
     exact_pos(at, pos);
     in = 1; f_8001f0ac(); in = 0;
     exact_mat(cam, 0, 1, pos);
+    if (opt.vr) { void vr_down(double x, double y, double z); vr_down((int16_t)mem_r16(cam + 0x22), (int16_t)mem_r16(cam + 0x28), (int16_t)mem_r16(cam + 0x2e)); }
     return 1;
 }
 void f_8001eb4c(void);
@@ -5437,10 +5460,16 @@ int rt_hook_8001eb4c(void) {
         }
         return 1;
     }
+    if (vr_wide() && ra == 0x80032284u) {   /* a character's part at the lens or behind it: the game would end the draw */
+        const int32_t nearz = (int32_t)mem_r32(cpu.r[29] + 0x50u);
+        if ((int32_t)cpu.r[2] < nearz) cpu.r[2] = (uint32_t)nearz;
+        return 1;
+    }
     if (ra != 0x80031c3cu) return 1;
     near_pass = 0; near_hide = 0; near_slot = -1;
     const int32_t z = (int32_t)cpu.r[2], h = (int32_t)gte_read(58);
     if (z >= h || z > 0xfde8) return 1;
+    if (vr_wide() && !(mem_r32(obj) & 0x800u)) { cpu.r[2] = (uint32_t)h; return 1; }   /* whole, whatever is at the lens */
     const int32_t x = (int32_t)gte_read(37);
     const int32_t hw = (int16_t)mem_r16(0x800C4A04u) / 2;   /* screen half width (256) */
     const int side = z <= 0 || (int64_t)(x < 0 ? -(int64_t)x : x) * h > (int64_t)hw * z;
@@ -5483,6 +5512,7 @@ int rt_hook_80032cf4(void) {
     const uint32_t box = cpu.r[4], rect = cpu.r[5], ra = cpu.r[31];
     static int own = -1;
     if (own < 0) { const char *e = getenv("RUGRATS_NATIVEBOX"); own = e ? atoi(e) : 1; }
+    if (vr_wide()) { cpu.r[2] = 1; return 1; }
     if (own == 1 && opt.native_rooms && !lg) cpu.r[2] = (uint32_t)box_seen(box, rect);
     else {
         in = 1; f_80032cf4(); in = 0;

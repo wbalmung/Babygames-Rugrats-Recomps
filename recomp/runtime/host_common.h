@@ -20,6 +20,11 @@ int ini_set(const char *path, const char *sec, const char *key, const char *val)
 
 /* every opt.* field rugrats.ini sets (ini_open first); the host reads its own keys (bindings, slot, fps counter) */
 void config_load(void);
+/* sets opt.fps from the Frame rate setting; hz = the display's refresh as reported (0 = unknown). Call it when
+   either changes. Returns 1 if opt.fps changed. */
+int fps_apply(int hz);
+/* F8: the next Frame rate setting (match display, 60, 75, ...) */
+void fps_cycle(int hz);
 /* RUGRATS_* environment overrides of opt.* (debug and tests), and RECOMPLAUNCHER_MODE=bigpicture (RecompLauncher's
    controller mode): fullscreen for this run. fs_ini is then 0 (the ini's value, which a menu that saves every row
    writes back instead of the forced 1); -1 when nothing was forced. */

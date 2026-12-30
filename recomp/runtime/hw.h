@@ -180,6 +180,7 @@ typedef struct {
     int scale;           /* window scale */
     int fps_unlock;      /* unused (kept for config compatibility) */
     int fps;             /* frames shown per second (60, 120, 144, ...) */
+    int fps_row;         /* the Frame rate setting (ini fps): a rate, or 0 = match the display (fps follows its refresh) */
     int overclock;       /* virtual CPU multiplier, 1 = original speed */
     int fixed_timestep;  /* 1 = game time from real elapsed time (fixes double speed, enables high fps) */
     int vsync;
@@ -199,6 +200,8 @@ typedef struct {
     int late_present;    /* 1 = show each hi-res frame one present later so raster workers overlap the guest */
     int renderer;        /* 1 = D3D11 hardware renderer for internal resolution above 1x, 0 = CPU threads */
     int native_rooms;    /* renderer row "GPU (native)" (ini [video] renderer = 2, F4): rooms, objects and characters drawn from their meshes by the GPU (hooks.c room_native, obj_native) */
+    int vr;              /* VR test (experiment, F1 Debug, ini [video] vr_test, default 0; vr.h): 1 = both eyes side by side, 2 = and the head turns by itself */
+    int vr_cull;         /* ... with rooms and objects outside the game's own view too (RUGRATS_VRCULL, default 1) */
     int renderer_row;    /* the Renderer row: 0 CPU, 1 GPU, 2 GPU (native) */
     int perspective;     /* 1 = perspective-correct textures on 3D polygons with known corner depths (hi-res only; needs depthfix) */
     int subpixel;        /* keep the GTE's sub-pixel screen positions for hi-res drawing (no wobble): 0 off, 1 near only, 2 all */

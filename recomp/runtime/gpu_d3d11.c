@@ -18,6 +18,8 @@
 #ifdef PLAT_D3D11   /* else gpu_none.c stands in (CPU renderer only) */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
+#include <math.h>
+#include <stdio.h>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -663,9 +665,13 @@ typedef struct {
     ID3D11ShaderResourceView *rsrv, *rsrv1, *dsrv, *osrv, *xsrv;
     int x_tried;
 } Pic;
-static Pic pics[2];
+static Pic pics[4];   /* 2, 3: the same two for the right eye (VR test, vr.h) */
 static int pic_at, PW = 1024, NP = 1;
-#define PX (pic_at * PW)   /* its first column */
+static int vr_have, vr_no;   /* the targets of the right eye are there; no memory for them */
+int vr_want(void);           /* vr.h */
+extern float hw_pj[4];       /* ... the projection of the next native piece */
+static int vr_pair(void) { return vr_want() && !vr_no; }
+#define PX ((pic_at & 1) * PW)   /* its first column */
 static void pic_use(int k) {
     if (k == pic_at) return;
     pics[pic_at] = (Pic){ rt, rt1, dtex, otex, xtex, rtv, rtv1, ortv, xrtv, dsv, rsrv, rsrv1, dsrv, osrv, xsrv, x_tried };
@@ -695,7 +701,7 @@ static ID3D11InputLayout *layout_m;
 static ID3D11Buffer *cb_m;
 static ID3D11RasterizerState *rs_m;                   /* back faces and what is nearer than 64 units are left out */
 static struct { ID3D11Buffer *b; int n; } meshes[HW_MESHES];
-static struct { float m[12]; uint32_t flags[4]; float eye[4]; int id, room, gi, gn, gsub; float nearer; int fresh; } insts[INST_MAX];   /* (m and flags = cbuffer M); room: 1 = native room, 2 = with back faces */
+static struct { float m[12]; uint32_t flags[4]; float eye[4]; int id, room, gi, gn, gsub; float nearer; int fresh; float pj[4]; } insts[INST_MAX];   /* (m and flags = cbuffer M); room: 1 = native room, 2 = with back faces */
 /* native rooms (hw_room_*). Colour is sorted by zr, a depth buffer of its own with the exact depth: dtex holds the depth
    shifted by the objects' gap, which would let room pieces up to the gap apart paint over each other in list order */
 static ID3D11VertexShader *vs_room[2];                /* [1] = the MSAA build */
@@ -720,6 +726,21 @@ static ID3D11Buffer *lvb;
 static ID3D11Texture2D *zrtex;
 static ID3D11DepthStencilView *zrv;
 static int zr_used, room_tried, zr_new, zr_pic;
+static ID3D11Texture2D *zrtex2;                       /* those of the eye not in use */
+static ID3D11DepthStencilView *zrv2;
+static int zr_used2, zr_pic2, eye_at;
+static void eye_use(int e) {   /* the native pieces' own depth is kept per eye */
+    if (e == eye_at) return;
+    eye_at = e;
+    ID3D11Texture2D *t = zrtex; zrtex = zrtex2; zrtex2 = t;
+    ID3D11DepthStencilView *v = zrv; zrv = zrv2; zrv2 = v;
+    int i = zr_used; zr_used = zr_used2; zr_used2 = i;
+    i = zr_pic; zr_pic = zr_pic2; zr_pic2 = i;
+}
+static ID3D11Texture2D *vr_tex, *vr_stg;              /* both eyes side by side, as shown (vr_show) */
+static ID3D11ShaderResourceView *vr_srv;
+static int vr_w, vr_h;
+static void vr_free(void);
 void hw_native_new(void) { zr_new = 1; }   /* the next native piece starts a new picture (the title screen has no fill to tell) */
 static int ninst, mesh_next = -1, mesh_tried;
 uint64_t hw_prof_tests;
@@ -1009,11 +1030,14 @@ static void resolve(int x, int y, int w, int h) { if (NS > 1 && w > 0 && h > 0) 
 
 static void ao_free(void);
 static void free_target(void) {
+    eye_use(0);
     rel((void **)&zrv); rel((void **)&zrtex); zr_used = 0;
+    rel((void **)&zrv2); rel((void **)&zrtex2); zr_used2 = 0;
+    vr_free(); vr_have = 0;
     rel((void **)&scr_rtv); rel((void **)&scr_srv); rel((void **)&scr_ms);
     scr_w = scr_h = 0;
     ao_free();
-    for (int k = 1; k >= 0; k--) {
+    for (int k = 3; k >= 0; k--) {
         pic_use(k);
         rel((void **)&rtv1); rel((void **)&rsrv1); rel((void **)&rt1);
         rel((void **)&rtv); rel((void **)&rsrv); rel((void **)&rt);
@@ -1051,7 +1075,7 @@ static void th_check(void) {   /* between frames: another height? */
     static int n, at;
     if (!at) { const char *e = getenv("RUGRATS_HALFTARGETAT"); at = e && atoi(e) > 0 ? atoi(e) : 200; }
     if (S && TH == 256 && th_test >= 2 && ++n == at) tall_need = 1;
-    if (!S || (TH == th_want() && PW == pw_want())) return;
+    if (!S || (TH == th_want() && PW == pw_want() && vr_have == (vr_pair() && pw_want() == 512))) return;
     const int s = S, was = TH;
     th_in = 1;
     gpu_native_sync();   /* the new target starts as a copy of VRAM */
@@ -1157,16 +1181,20 @@ int hw_begin(int s) {
     }
 again:
     TH = th_want(); PW = pw_want(); NP = 1024 / PW;
-    for (int k = 0; k < NP; k++) {
+    const int eyes = vr_pair() && NP == 2 ? 2 : 1;
+    for (int k = 0; k < NP * eyes; k++) {
         pic_use(k);
         const int ok = pic_make(s, n);
         if (ok > 0) continue;
         free_target();
+        if (k >= NP) { vr_no = 1; rt_logf("hwgpu: VR test: no memory for the second eye\n"); goto again; }
         if (!ok) return 0;
         n = 1;
         goto again;
     }
     pic_use(0);
+    vr_have = eyes == 2;
+    if (vr_have) rt_logf("hwgpu: VR test: a picture per eye\n");
     NS = n;
     for (int k = 0; k < NSH; k++) *sh_slot(k) = NS > 1 ? sh_ms[k] : sh_ss[k];   /* MS builds with MSAA */
     S = s; W = PW * s; H = TH * s;
@@ -1203,7 +1231,7 @@ void hw_mesh_add(int id, const float m[12], const HwVert *cover, int ncover, int
     if (!S || id < 0 || id >= HW_MESHES || !meshes[id].b || ncover <= 0) return;
     if (ninst >= INST_MAX || nverts + ncover > VB_MAX || nruns >= RUN_MAX || nsegs >= SEG_MAX) hw_flush();
     for (int k = 0; k < 12; k++) insts[ninst].m[k] = m[k] * (k < 8 ? (float)S : 1.0f);
-    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id; insts[ninst].room = 0;
+    insts[ninst].flags[0] = cover[0].flags; insts[ninst].id = id; insts[ninst].room = 0; memcpy(insts[ninst].pj, hw_pj, sizeof hw_pj);
     mesh_next = ninst++;
     hw_add(cover, ncover, 0, dm, cx0, cy0, cx1, cy1);
     mesh_next = -1;
@@ -1224,6 +1252,14 @@ int hw_room_on(void) {
         ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
         zr_used = 0;
         rt_logf("hwgpu: native rooms on\n");
+    }
+    if (vr_have && !zrv2) {   /* the right eye's */
+        D3D11_TEXTURE2D_DESC t;
+        ID3D11Texture2D_GetDesc(zrtex, &t);
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &zrtex2))) ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)zrtex2, NULL, &zrv2);
+        if (!zrv2) { rel((void **)&zrtex2); vr_have = 0; vr_no = 1; rt_logf("hwgpu: VR test: no depth for the second eye\n"); return 1; }
+        ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv2, D3D11_CLEAR_DEPTH, 0.0f, 0);
+        zr_used2 = 0;
     }
     return 1;
 }
@@ -1274,6 +1310,19 @@ static void mat_update(void) {   /* before a batch is drawn */
 }
 /* native room of run i: its colour (z = 0), the shifted depth for the objects' tests (1) or its object depth (2). Leaves the polygons' vertex
    states behind; the caller sets pixel shader, target, blend and depth states again */
+/* the constants of instance in; in the VR test its matrix is that of the eye being drawn (vr.h) */
+void vr_eye(int eye, int far, const float pj[4], double s, const float m[12], float out[12]);
+double vr_hud(int eye);
+void vr_frame(void);
+static void inst_cb(int in) {
+    const int two = insts[in].room - 1;
+    if (!vr_have || (insts[in].room && two & HWR_ICON)) { ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0); return; }
+    struct { float m[12]; uint32_t flags[4]; float eye[4]; } c;
+    memcpy(&c, insts[in].m, sizeof c);
+    vr_eye(eye_at, insts[in].room && two & HWR_FLAT, insts[in].pj, S, insts[in].m, c.m);
+    if (insts[in].room && !(two & HWR_LOOSE)) room_eye(c.m, c.eye);
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, &c, 0, 0);
+}
 static float room_pull;   /* draw_room: this many camera units nearer still */
 static void draw_room(int i, int z) {
     const int in = runs[i].mesh, id = insts[in].id, k = NS > 1;
@@ -1287,7 +1336,7 @@ static void draw_room(int i, int z) {
     if (ag < 0) { const char *e = getenv("RUGRATS_ACTORGAP"); ag = e ? (float)atof(e) : 24.0f; }
     const float pg = gap + (loose ? insts[in].nearer * ag : two & HWR_ACTOR ? ag : 0) + room_pull;
     memcpy(&insts[in].flags[2], &fo, 4); memcpy(&insts[in].flags[3], &pg, 4);
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
+    inst_cb(in);
     ID3D11DeviceContext_IASetInputLayout(ctx, layout_r);
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, loose ? &lvb : &rooms[id].b, &stride, &off);
     ID3D11DeviceContext_VSSetShader(ctx, vs_room[k], NULL, 0);
@@ -1306,7 +1355,7 @@ static void draw_room(int i, int z) {
     } else if (nfr) ID3D11DeviceContext_Draw(ctx, (UINT)nfr, 0);
     if (obj && two & HWR_BACK && !(two & HWR_GLASS) && rooms[id].nback) {
         memcpy(&insts[in].flags[2], &bo, 4);
-        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
+        inst_cb(in);
         if (!(two & HWR_PICK)) ID3D11DeviceContext_Draw(ctx, (UINT)rooms[id].nback, (UINT)nfr);
         else if (insts[in].gsub) ID3D11DeviceContext_DrawIndexed(ctx, (UINT)insts[in].gsub, (UINT)(insts[in].gi + insts[in].gn), 0);
     }
@@ -1321,7 +1370,7 @@ static void draw_run(int i) {
     if (runs[i].mesh < 0) { ID3D11DeviceContext_Draw(ctx, (UINT)runs[i].n, (UINT)runs[i].first); return; }
     const int in = runs[i].mesh, id = insts[in].id;
     UINT stride = sizeof(HwMeshVert), off = 0;
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb_m, 0, NULL, insts[in].m, 0, 0);
+    inst_cb(in);
     ID3D11DeviceContext_IASetInputLayout(ctx, layout_m);
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &meshes[id].b, &stride, &off);
     ID3D11DeviceContext_VSSetShader(ctx, vs_mesh[NS > 1], NULL, 0);
@@ -1563,6 +1612,7 @@ void hw_occl_add(uint32_t id, const HwVert *v, int n, int cx0, int cy0, int cx1,
     oc_nb++; oc_nv += n;
 }
 int hw_occl_hidden(uint32_t key, int hold) {
+    if (vr_have) return 0;   /* the queries look the way the game does, not the head */
     const int id = S && key ? oc_slot(key, 0) : -1;
     if (id < 0 || !oci[id].have || !oci[id].hid) return 0;
     if (oc_tick - oci[id].res > 6) return 0;
@@ -1691,8 +1741,8 @@ static void x_draw(void) {
     /* marks (ps_xm / ps_xc): RUGRATS_AOMARK=0 = off (old: AO of what is behind showed through). world: something with
        depth was drawn since the last picture-sized fill (before that there is nothing to keep off: the sky);
        mb: box of the marks made since then, only what touches it is drawn again to take marks off */
-    static int mon = -1, worlds[2];
-    static float mbs[2][4] = { { 1e9f, 1e9f, -1e9f, -1e9f }, { 1e9f, 1e9f, -1e9f, -1e9f } };
+    static int mon = -1, worlds[4];
+    static float mbs[4][4] = { { 1e9f, 1e9f, -1e9f, -1e9f }, { 1e9f, 1e9f, -1e9f, -1e9f }, { 1e9f, 1e9f, -1e9f, -1e9f }, { 1e9f, 1e9f, -1e9f, -1e9f } };
     int world = worlds[pic_at];
     float *const mb = mbs[pic_at];
     if (mon < 0) { const char *e = getenv("RUGRATS_AOMARK"); mon = e ? atoi(e) != 0 : 1; }
@@ -1830,7 +1880,17 @@ void hw_flush(void) {
             pic_use(q);
             if (zr_pic != q && zrv && zr_used) { ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0); zr_used = 0; }
             zr_pic = q;   /* the native pieces' own depth is that of one picture at a time */
+            if (!vr_have) { flush_pic(); continue; }
+            static int fresh[INST_MAX];
+            for (int i = 0; i < ninst; i++) fresh[i] = insts[i].fresh;   /* (room_row takes them off) */
             flush_pic();
+            oc_nb = 0;
+            for (int i = 0; i < ninst; i++) insts[i].fresh = fresh[i];
+            pic_use(q + 2); eye_use(1);
+            if (zr_pic != q && zrv && zr_used) { ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0); zr_used = 0; }
+            zr_pic = q;
+            flush_pic();
+            eye_use(0); pic_use(q);
         }
     }
     oc_nb = oc_nv = 0;   /* boxes without a room depth pass in this batch get no result (= not hidden) */
@@ -1925,9 +1985,16 @@ static void flush_pic(void) {
     if (ozon) ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &osrv);
     int body[32], lowr[32], nbody = 0, nlow = 0;   /* native posed parents (HWR_BODY, HWR_LOW) */
     int rowe = 0;                                  /* room_row: rooms before this run are drawn */
+    float vps = 0;                                 /* VR test: how far the 2D is moved now */
+    const float vph = vr_have ? (float)(int)floor(vr_hud(eye_at) * S + 0.5) : 0;
     for (int i = 0; i < nruns; i++) {
         const int mesh = runs[i].mesh >= 0;
         if (NP > 1 && !run_here(i)) continue;
+        if (vr_have) {   /* the HUD and text: a plane in front of the head. What fills the picture (sky colour, fade) stays */
+            const int flat = !mesh && (runs[i].dm == HW_DM_NONE || runs[i].dm == HW_DM_HUD || runs[i].dm == HW_DM_HTEST) && run_bb[i][2] - run_bb[i][0] < 480.0f * S;
+            const float to = flat ? vph : 0;
+            if (to != vps) { vps = to; D3D11_VIEWPORT v = vp; v.TopLeftX += to; ID3D11DeviceContext_RSSetViewports(ctx, 1, &v); }
+        }
         if (runs[i].dm == HW_DM_CLEAR && zr_used && zrv) {   /* a new frame's fill */
             ID3D11DeviceContext_ClearDepthStencilView(ctx, zrv, D3D11_CLEAR_DEPTH, 0.0f, 0);
             zr_used = 0;
@@ -2055,6 +2122,7 @@ static void flush_pic(void) {
         }
     }
     if (ozon) { ID3D11ShaderResourceView *none = NULL; ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 1, &none); }
+    if (vps != 0) ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     x_draw();
 }
 
@@ -2065,7 +2133,7 @@ static void copy_piece(int sx, int sy, int dx, int dy, int w, int h) {
     if (dy + h > 512) { int a = 512 - dy; copy_piece(sx, sy, dx, dy, w, a); copy_piece(sx, (sy + a) & 511, dx, 0, w, h - a); return; }
     if (sx % PW + w > PW) { int a = PW - sx % PW; copy_piece(sx, sy, dx, dy, a, h); copy_piece(sx + a, sy, dx + a, dy, w - a, h); return; }
     if (dx % PW + w > PW) { int a = PW - dx % PW; copy_piece(sx, sy, dx, dy, a, h); copy_piece(sx + a, sy, dx + a, dy, w - a, h); return; }
-    const int from = sx / PW, to = dx / PW;
+    const int from = sx / PW + 2 * eye_at, to = dx / PW + 2 * eye_at;
     sx %= PW; dx %= PW;
     int pw = w * S, ph = h * S;
     if (NS > 1) {   /* multi-sample: rt -> MS scratch -> rt, sample by sample (ps_cpy) */
@@ -2118,7 +2186,10 @@ void hw_copy(int sx, int sy, int dx, int dy, int w, int h) {
     later_now(sx, sy, sx + w - 1, sy + h - 1); later_now(dx, dy, dx + w - 1, dy + h - 1);
     hw_flush();
     if (sy + h > TH || dy + h > TH) hw_blit_later(dx, dy, w, h);   /* part of it is not here: from VRAM, where gpu.c copies it now */
-    else copy_piece(sx, sy, dx, dy, w, h);
+    else {
+        copy_piece(sx, sy, dx, dy, w, h);
+        if (vr_have) { eye_use(1); copy_piece(sx, sy, dx, dy, w, h); eye_use(0); }
+    }
     hw_mark(dy, dy + h - 1);
     hw_touch(dx, dy, dx + w - 1, dy + h - 1);
 }
@@ -2390,6 +2461,68 @@ static void gt_frame_end(void) {
     }
 }
 
+/* VR test: the shown part of both eyes' pictures side by side, in the middle of the window */
+static void vr_free(void) {
+    rel((void **)&vr_srv); rel((void **)&vr_tex); rel((void **)&vr_stg);
+    vr_w = vr_h = 0;
+}
+static void vr_shot(void) {   /* RUGRATS_VRSHOT */
+    extern int frame_no;
+    static int every = -1;
+    char p[64];
+    if (every < 0) { const char *e = getenv("RUGRATS_VRSHOT"); every = e ? atoi(e) : 0; }
+    if (every <= 0 || frame_no % every) return;
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!vr_stg) {
+        D3D11_TEXTURE2D_DESC t;
+        ID3D11Texture2D_GetDesc(vr_tex, &t);
+        t.Usage = D3D11_USAGE_STAGING; t.BindFlags = 0; t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &vr_stg))) { vr_stg = NULL; return; }
+    }
+    ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)vr_stg, (ID3D11Resource *)vr_tex);
+    if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vr_stg, 0, D3D11_MAP_READ, 0, &m))) return;
+    snprintf(p, sizeof p, "shots\\e%05d.bmp", frame_no);
+    FILE *f = fopen(p, "wb");
+    if (f) {
+        BITMAPFILEHEADER fh = { 0 };
+        BITMAPINFOHEADER ih = { 0 };
+        ih.biSize = sizeof ih; ih.biWidth = vr_w; ih.biHeight = -vr_h; ih.biPlanes = 1; ih.biBitCount = 32;
+        fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof ih; fh.bfSize = fh.bfOffBits + (DWORD)(vr_w * vr_h * 4);
+        fwrite(&fh, sizeof fh, 1, f); fwrite(&ih, sizeof ih, 1, f);
+        for (int y = 0; y < vr_h; y++) {
+            const uint8_t *s = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
+            for (int x = 0; x < vr_w; x++, s += 4) { const uint8_t c[4] = { s[2], s[1], s[0], 0 }; fwrite(c, 4, 1, f); }
+        }
+        fclose(f);
+    } else rt_logf("VR test: cannot write %s\n", p);
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)vr_stg, 0);
+}
+static int vr_show(int k, int x, int y, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {   /* hi-res pixels of picture k */
+    if (!vr_have || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > W || y + h > H) return 0;
+    if (!vr_tex || vr_w != 2 * w || vr_h != h) {
+        vr_free();
+        D3D11_TEXTURE2D_DESC t = { 0 };
+        t.Width = (UINT)(2 * w); t.Height = (UINT)h; t.MipLevels = 1; t.ArraySize = 1;
+        t.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t.SampleDesc.Count = 1; t.Usage = D3D11_USAGE_DEFAULT; t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(ID3D11Device_CreateTexture2D(dev, &t, NULL, &vr_tex))) { vr_tex = NULL; return 0; }
+        ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)vr_tex, NULL, &vr_srv);
+        if (!vr_srv) { vr_free(); return 0; }
+        vr_w = 2 * w; vr_h = h;
+    }
+    for (int e = 0; e < 2; e++) {
+        pic_use(k + 2 * e);
+        resolve(x, y, w, h);
+        const int ao = ao_view(x, y, w, h);
+        const D3D11_BOX part = { (UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1 };
+        ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)vr_tex, 0, (UINT)(e * w), 0, 0, (ID3D11Resource *)(ao ? ao_out : NS > 1 ? rt1 : rt), 0, ao ? NULL : &part);
+    }
+    pic_use(k);
+    vr_shot();
+    d3d_present_view(vr_srv, vr_w, vr_h, 0, 0, vr_w, vr_h, dx, dy + dh / 4, dw, dh / 2, smooth, sync, tear);
+    vr_frame();
+    return 1;
+}
+
 void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, int smooth, int sync, int tear) {
     if (!S) return;
     if (sy + h > TH && !tall_need) { tall_need = 1; rt_logf("hwgpu: shown below line %d (%d..%d): the whole target\n", TH, sy, sy + h - 1); }
@@ -2403,6 +2536,10 @@ void hw_present(int sx, int sy, int w, int h, int dx, int dy, int dw, int dh, in
     hw_flush();
     pic_use(NP > 1 && sx >= 0 ? sx / PW % NP : 0);
     sx -= PX;
+    if (vr_have) {
+        gt_frame_end();
+        if (vr_show(pic_at, sx * S, sy * S, w * S, h * S, dx, dy, dw, dh, smooth, sync, tear)) return;
+    }
     if (NS > 1) {   /* resolve only the shown region (wraps at the VRAM edge: clamp, like the view) */
         int rx = sx * S - 2, ry = sy * S - 2, rw = w * S + 4, rh = h * S + 4;   /* + 2 px: filters read the border */
         if (rx < 0) { rw += rx; rx = 0; }

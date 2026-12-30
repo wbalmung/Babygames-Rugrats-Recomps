@@ -244,9 +244,15 @@
     {
       "id": "video_fps",
       "label": "Frame rate",
-      "help": "Gameplay frame rate. 60, 75, 100 and 150 give perfectly even motion.",
+      "help": "Gameplay frame rate. Match display follows your screen's refresh rate. 60, 75, 100 and 150 give perfectly even motion.",
       "group": "Display",
       "choices": [
+        {
+          "label": "Match display",
+          "set": {
+            "video/fps": "0"
+          }
+        },
         {
           "label": "60 fps",
           "set": {

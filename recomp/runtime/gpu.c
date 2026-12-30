@@ -1889,13 +1889,22 @@ static void hw_tri(const St *st, Vtx a, Vtx b, Vtx c, int textured, int gouraud,
    sorting stay the game's. The slot holds the model's transform; it only counts for the packet it was made for. */
 #define MESH_SLOTS 1024
 #define MESH_WORD 0xDE0000u
-static struct { uint32_t addr; int id, n; float m[12], cover[GPU_MESH_COVER][3][2]; } mesh_q[MESH_SLOTS];
+#include "vr.h"
+/* the projection a piece's matrix was made with (vr.h), and for the renderer where it lies in video memory */
+static void pj_note(float pj[4]) {
+    double ox, oy, h, w;
+    gte_proj_params(&ox, &oy, &h, &w);
+    pj[0] = (float)ox; pj[1] = (float)oy; pj[2] = (float)(h * w); pj[3] = (float)h;
+}
+static void pj_set(const float pj[4]) { hw_pj[0] = pj[0] + (float)g.offx; hw_pj[1] = pj[1] + (float)g.offy; hw_pj[2] = pj[2]; hw_pj[3] = pj[3]; }
+static struct { uint32_t addr; int id, n; float m[12], pj[4], cover[GPU_MESH_COVER][3][2]; } mesh_q[MESH_SLOTS];
 static unsigned mesh_wr;
 /* m: GTE screen x * w, y * w, w; cover: screen triangles in GTE screen coordinates; addr = the packet's word. Returns the word */
 uint32_t gpu_mesh_put(int id, const float m[12], const float (*cover)[3][2], int n, uint32_t addr) {
     const unsigned k = mesh_wr++ % MESH_SLOTS;
     if (n > GPU_MESH_COVER) n = GPU_MESH_COVER;
     mesh_q[k].addr = addr & 0x7FFFFC; mesh_q[k].id = id; mesh_q[k].n = n;
+    pj_note(mesh_q[k].pj);
     memcpy(mesh_q[k].m, m, sizeof mesh_q[k].m); memcpy(mesh_q[k].cover, cover, (size_t)n * sizeof *cover);
     return MESH_WORD | k;
 }
@@ -1917,6 +1926,7 @@ static void mesh_mark(uint32_t w) {
         m[4 + j] = mesh_q[k].m[4 + j] + (float)g.offy * mesh_q[k].m[8 + j];
         m[8 + j] = mesh_q[k].m[8 + j];
     }
+    pj_set(mesh_q[k].pj);
     hw_mesh_add(mesh_q[k].id, m, c, mesh_q[k].n * 3, opt.objsort ? HW_DM_TW : HW_DM_TEST, st.dx1, st.dy1, st.dx2, st.dy2);
 }
 
@@ -1926,7 +1936,7 @@ static int hud_3d;
 static int glass_n;
 void gpu_glass_flush(void);
 #define ROOM_SLOTS 4096   /* a few frames of pieces and objects */
-static struct { uint32_t addr; int id, two, rd[4]; float m[12]; int gn, gsub, e1; unsigned gi; } room_q[ROOM_SLOTS];
+static struct { uint32_t addr; int id, two, rd[4]; float m[12], pj[4]; int gn, gsub, e1; unsigned gi; } room_q[ROOM_SLOTS];
 static unsigned room_wr;
 #define GLASS_IX (1u << 18)   /* the same for their see-through faces */
 static uint16_t glass_ix[GLASS_IX];
@@ -1934,6 +1944,7 @@ static unsigned glass_wr;
 uint32_t gpu_room_put(int id, const float m[12], int twosided, uint32_t addr, const int rd[4]) {
     const unsigned k = room_wr++ % ROOM_SLOTS;
     room_q[k].addr = addr & 0x7FFFFC; room_q[k].id = id; room_q[k].two = twosided; room_q[k].gn = room_q[k].gsub = 0;
+    pj_note(room_q[k].pj);
     memcpy(room_q[k].m, m, sizeof room_q[k].m); memcpy(room_q[k].rd, rd, sizeof room_q[k].rd);
     return ROOM_WORD | k;
 }
@@ -1980,6 +1991,7 @@ static void loose_mark(uint32_t w) {
         m[4 + j] = loose_q[k].m[4 + j] + (float)g.offy * loose_q[k].m[8 + j];
         m[8 + j] = loose_q[k].m[8 + j];
     }
+    { const float pj[4] = { loose_q[k].m[2], loose_q[k].m[6], loose_q[k].m[0], loose_q[k].m[5] }; pj_set(pj); }
     hw_loose_add(m, hw_flags(&st, 0, 0, 0, st.dither, 0) | OID_DECOR << 16, hw_tpage(&st, 0, 0), loose_q[k].v, loose_q[k].n, !loose_q[k].semi,
                  loose_q[k].semi && st.semi == 2, loose_q[k].nearer, st.dx1, st.dy1, st.dx2, st.dy2);
     if (loose_q[k].tex) hw_tex_read(g.tpx, g.tpy, g.tdepth, loose_q[k].cx, loose_q[k].cy);
@@ -2007,6 +2019,7 @@ static void room_mark(uint32_t w) {
         m[8 + j] = room_q[k].m[8 + j];
     }
     const uint32_t fl = hw_flags(&st, room_q[k].two < 2, 0, 0, st.dither, 0) | (room_q[k].two & HWR_OBJ ? (OID_DECOR | (room_q[k].two & HWR_ACTOR ? OID_ACTOR : 0)) << 16 : 0);
+    pj_set(room_q[k].pj);
     if (list) {
         hw_glass_add(room_q[k].id, m, fl, hw_tpage(&st, 0, 0), room_q[k].two, glass_ix + room_q[k].gi % GLASS_IX, room_q[k].gn, room_q[k].gsub, st.dx1, st.dy1, st.dx2, st.dy2);
         if (glass) g.semi = room_q[k].e1 & 3;   /* as the game's own packets would leave it */

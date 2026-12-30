@@ -158,7 +158,7 @@ static int nlater, later_busy;
 #define INST_MAX 2048
 static struct { SDL_GPUBuffer *b; int n; } meshes[HW_MESHES];
 /* m, flags, eye = cbuffer M of vs_mesh / vs_room; room: 0 = a decoration (hw_mesh_*), else 1 + HWR_* of a native piece */
-static struct { float m[12]; uint32_t flags[4]; float eye[4]; int id, room, gi, gn, gsub; float nearer; int fresh; } insts[INST_MAX];
+static struct { float m[12]; uint32_t flags[4]; float eye[4]; int id, room, gi, gn, gsub; float nearer; int fresh; float pj[4]; } insts[INST_MAX];
 static int ninst, mesh_next = -1;
 static int rd_x0 = 1 << 30, rd_y0, rd_x1 = -1, rd_y1;
 static int dirty_y0 = 0, dirty_y1 = 511;

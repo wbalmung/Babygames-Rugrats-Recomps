@@ -41,6 +41,7 @@ static void menu_mouse(int x, int y, int button, int wheel);
 static void menu_draw(HDC dc, int cw, int ch);
 static int display_hz; /* refresh rate of the window's monitor */
 static void query_hz(void);
+static void update_title(void);
 
 /* ---- audio ---------------------------------------------------------- */
 /* The sound card is fed by its own thread with small buffers, out of the queue in audio_out.c, so it never waits for the
@@ -399,6 +400,7 @@ static void query_hz(void) {
     if (hz <= 1) hz = 0; /* "default" */
     if (hz != display_hz) rt_logf("display: %d Hz\n", hz);
     display_hz = hz;
+    if (fps_apply(hz)) { rt_logf("fps: matching the display, %d\n", opt.fps); update_title(); }
 }
 
 static void window_size(int *w, int *h) {
@@ -574,11 +576,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == VK_F8) { /* cycle frame rate; 60/75/100/150 give perfectly even motion */
-            static const int rates[] = { 60, 75, 100, 120, 144, 150, 165, 240 };
-            const int n = (int)(sizeof rates / sizeof *rates);
-            int i = 0;
-            while (i < n && rates[i] != opt.fps) i++;
-            opt.fps = rates[(i + 1) % n];
+            fps_cycle(display_hz);
+            snprintf(state_msg, sizeof state_msg, opt.fps_row ? "Frame rate: %d fps" : "Frame rate: match display (%d fps)", opt.fps);
+            state_msg_time = GetTickCount();
             update_title();
             return 0;
         }
@@ -1254,6 +1254,10 @@ static void show(void) {
             int s = gpu_scale();
             frame_rect(cw, ch, &x, &y, &w, &h);
             const int sm = opt.smooth | D3D_AA(opt.aa);
+            if (opt.vr) {
+                void vr_look(int dx, int dy, int reset);
+                vr_look(keys[VK_NUMPAD6] - keys[VK_NUMPAD4], keys[VK_NUMPAD8] - keys[VK_NUMPAD2], keys[VK_NUMPAD5]);
+            }
             if (!v) hw_present(vx, vy, vw, vh, x, y, w, h, sm, sync, tear);
             else d3d_present16(v, 1024 * s, 512 * s, vx * s, vy * s, vw * s, vh * s, x, y, w, h, sm, sync, tear);
         } else {
@@ -1276,7 +1280,7 @@ static int want_fs;
 static const char *const rend_names[] = { "CPU", "GPU (legacy)", "GPU (native)" };
 static void ap_window(void) { resize_window(); }
 static void ap_fs(void) { if (want_fs != fullscreen) toggle_fullscreen(); opt.fullscreen = want_fs; }
-static void ap_title(void) { update_title(); }
+static void ap_fps(void) { fps_apply(display_hz); update_title(); }
 static void ap_res(void) { gpu_set_scale(opt.internal); opt.internal = gpu_scale(); }
 static void ap_renderer(void) { opt.renderer = opt.renderer_row != 0; opt.native_rooms = opt.renderer_row == 2; opt_depthfix(); ap_res(); }
 static void show_vsync(int v, char *out, int n) {
@@ -2913,22 +2917,25 @@ void host_present(void) {
             }
     }
     if (state_shot_at > 0 && ++state_shot_n == state_shot_at) state_shot_now = 1; /* RUGRATS_STATE_SHOT */
-    if (test_frames) { /* RUGRATS_SWITCH=<t60>:<internal>:<renderer>,...: change resolution/renderer live (tests) */
-        static int n = -1, at[8], res[8], rend[8];
+    if (test_frames) { /* RUGRATS_SWITCH=<t60>:<internal>:<renderer>[:<vr>],...: change resolution/renderer/VR test live (tests) */
+        static int n = -1, at[8], res[8], rend[8], vrt[8];
         if (n < 0) {
             n = 0;
             const char *e = getenv("RUGRATS_SWITCH");
             while (e && *e && n < 8) {
                 int used = 0;
                 if (sscanf(e, "%d:%d:%d%n", &at[n], &res[n], &rend[n], &used) < 3 || !used) break;
-                n++;
                 e += used;
+                vrt[n] = -1; used = 0;
+                if (sscanf(e, ":%d%n", &vrt[n], &used) == 1) e += used;
+                n++;
                 if (*e == ',') e++;
             }
         }
         for (int i = 0; i < n; i++)
             if (at[i] >= 0 && test_t60 >= at[i]) {
                 opt.internal = res[i]; opt.renderer = rend[i];
+                if (vrt[i] >= 0) opt.vr = vrt[i];
                 ap_res();
                 rt_logf("test: switch to %dx %s at t60 %.0f\n", gpu_scale(), gpu_hw_on() ? "gpu" : "cpu", test_t60);
                 at[i] = -1;
